@@ -1,3 +1,6 @@
+import re
+import textwrap
+
 import numpy as np
 import pandas as pd
 from scipy.special import ndtr
@@ -8,13 +11,30 @@ from synthetica import BaseSynthetic
 
 def _cointegrate(legs, halflife, weights=None, level=None, fixed=()):
     """
-    The legs with each spread pulled to its level, and the spreads behind each
-    row: the maths of Cointegrated, shared with the price models' `cointegrate`
-    argument.
+    The legs made cointegrated (a price model's `cointegrate` argument), and
+    the spreads behind each row.
+
+    Spread k is s_k = weights[k] . log P. Each step, the legs close the share
+    1 - phi_k of the spread's gap to its level at the step before,
+    phi_k = 2^(-1 / halflife_k), so exactly
+
+    s_{k,t} - level_{k,t-1} = phi_k (s_{k,t-1} - level_{k,t-1}) + e_{k,t}
+
+    where e_{k,t} is the spread's own shock in the model's output. The
+    correction at t uses the spreads and the level up to t - 1 only: each
+    leg's return changes by a term known one step ahead, so there is no
+    look-ahead, and the legs' shocks, and their copula, stay as the model drew
+    them. The legs not in `fixed` share each correction in the smallest way
+    that moves only its own spread (loadings A = W'(WW')^-1 over the free
+    legs, so W A = I). With the default weights (every leg against the first)
+    and one half-life, the legs share one trend and every pair of legs reverts
+    with that half-life. The default level is each spread's value just before
+    its first finite half-life. When a spread's shocks have a mean d per step,
+    it reverts to level + d / (1 - phi) instead of level.
     """
     logs = np.log(legs.to_numpy(dtype=float))
     if logs.ndim != 2 or logs.shape[1] < 2:
-        raise ValueError("Cointegration needs two or more paths.")
+        raise ValueError("cointegrate needs two or more paths.")
     n = logs.shape[1]
     # Default: every leg against the first, so the legs share one trend
     w = (
@@ -25,54 +45,94 @@ def _cointegrate(legs, halflife, weights=None, level=None, fixed=()):
     free[list(fixed)] = False
     if w.shape[1] != n or np.linalg.matrix_rank(w[:, free]) < len(w):
         raise ValueError(
-            "weights need one column per leg, and spreads that are not "
-            "combinations of each other, each with a leg that is not fixed."
+            "weights need one column per path, and spreads that are not "
+            "combinations of each other, each with a path that is not fixed."
         )
-    h = np.asarray(halflife, dtype=float)
-    h = h[:, None] if h.ndim == 1 and len(h) == len(logs) else h  # one per row; else one per spread
-    h = np.broadcast_to(h, (len(logs), len(w)))
+
+    def per_row(x):
+        # One value, one per spread, one per row, or one per row and spread
+        x = np.asarray(x, dtype=float)
+        x = x[:, None] if x.ndim == 1 and len(x) == len(logs) else x
+        return np.broadcast_to(x, (len(logs), len(w)))
+
+    h = per_row(halflife)
     if not (h > 0).all():  # NaN fails too
-        raise ValueError("halflife must be > 0 (np.inf for no reversion).")
+        raise ValueError("cointegrate (the half-life) must be > 0, or np.inf for no pull.")
 
     # The smallest correction over the free legs that moves only its own
     # spread: loadings a with w @ a = I
     a = np.zeros((n, len(w)))
     a[free] = w[:, free].T @ np.linalg.inv(w[:, free] @ w[:, free].T)
     raw = logs @ w.T  # the spreads before any correction
-    level = raw[0] if level is None else np.broadcast_to(np.asarray(level, dtype=float), len(w))
+    if level is None:
+        # Each spread's value just before its first pull, so an edge that
+        # starts late does not first pull back to where the spread began
+        level = raw[np.argmax(np.isfinite(h[1:]), axis=0), np.arange(len(w))]
+    level = per_row(level)
     phi = 2.0 ** (-1.0 / h)  # inf gives 1: no pull
     pulled = np.zeros_like(raw)  # each spread's correction so far
     # ponytail: a Python loop; phi may change per row, so no lfilter
     for t in range(1, len(raw)):
-        pulled[t] = pulled[t-1] + (1 - phi[t]) * (raw[t-1] - pulled[t-1] - level)
+        pulled[t] = pulled[t-1] + (1 - phi[t]) * (raw[t-1] - pulled[t-1] - level[t-1])
     spreads = pd.DataFrame(
         raw - pulled, index=legs.index, columns=[f'spread_{k + 1}' for k in range(len(w))]
     )
     return legs * np.exp(-pulled @ a.T), spreads
 
 
-def _cointegrable(transform):
-    """
-    Give a price model's `transform` the `cointegrate` argument: the paths made
-    cointegrated as by Cointegrated, with `cointegrate` the half-life and
-    `weights`, `level` and `fixed` as there; `spreads` then holds the spreads.
-    The level models (OU, CIR, AR, NARMA) do not take it: their levels can be
-    negative.
-    """
-    def wrapper(self, matrix=None, copula=None, cointegrate=None, weights=None, level=None, fixed=()):
-        prices = transform(self, matrix, copula)
-        if cointegrate is None:
-            return prices
-        prices, self.spreads = _cointegrate(prices, cointegrate, weights, level, fixed)
-        return prices
+_PRICE_ARGS = """\
+cointegrate : float or np.ndarray, optional, keyword only
+    Make the paths cointegrated: each spread (`weights`) reverts to
+    its `level` with this half-life, in steps: one value, one per
+    spread, one per row (a break: 20, then np.inf), or one per row and
+    spread. np.inf gives the same paths with no pull, the matched null.
+    `spreads` then holds the spreads behind each row (else None).
+weights : array-like, optional, keyword only
+    One row per spread, one column per path: the weights on the log
+    prices ([1, -0.7] is a pair with a hedge ratio of 0.7). Default:
+    every path against the first, so all of them share one trend.
+level : float or np.ndarray, optional, keyword only
+    The level each spread reverts to: one value, one per spread, one
+    per row (a moving level, such as a random walk), or one per row and
+    spread. Default: each spread's value just before its first finite
+    half-life.
+fixed : list of int, optional, keyword only
+    Paths that never move, such as a market index or an ETF.
+ohlc : float, optional, keyword only
+    Return open, high, low and close bars around the closes: the share
+    of each step's variance before the open, in [0, 1). A DataFrame
+    with columns Open, High, Low and Close, each with one column per
+    path (the four alone for one path); the closes are unchanged.
 
-    # Not functools.wraps: its __wrapped__ would show the old signature, without cointegrate
+"""
+
+
+def _price_transform(transform):
+    """
+    Give a price model's `transform` the keyword arguments `cointegrate` (with
+    `weights`, `level` and `fixed`) and `ohlc`. The level models (OU, CIR, AR,
+    NARMA) do not take them: their levels can be negative.
+    """
+    def wrapper(self, matrix=None, copula=None, *, cointegrate=None, weights=None, level=None, fixed=(),
+                ohlc=None):
+        for name, value in (("cointegrate", cointegrate), ("ohlc", ohlc)):
+            if isinstance(value, (bool, np.bool_)):
+                raise TypeError(f"{name} takes a number, not {value!r}.")
+        if cointegrate is None and (weights is not None or level is not None or len(fixed)):
+            raise TypeError("weights, level and fixed need cointegrate (a half-life).")
+        prices = transform(self, matrix, copula)
+        self.spreads = None  # no spreads left over from an earlier call
+        if cointegrate is not None:
+            prices, self.spreads = _cointegrate(prices, cointegrate, weights, level, fixed)
+        return prices if ohlc is None else _bars(self, prices, matrix, copula, ohlc)
+
+    # Not functools.wraps: its __wrapped__ would show the old signature
     wrapper.__name__, wrapper.__qualname__ = transform.__name__, transform.__qualname__
-    wrapper.__doc__ = (transform.__doc__ or "") + """
-        Price models also take `cointegrate` (a half-life, in steps),
-        `weights`, `level` and `fixed`: the paths made cointegrated as by
-        Cointegrated, with the spreads in `spreads`.
-        """
+    # Before Returns, indented like the docstring (Python 3.13+ strips docstrings' indentation)
+    doc = transform.__doc__
+    returns = re.search(r"^([ \t]*)Returns\n", doc, re.M)
+    head, tail = doc[:returns.start()].rstrip(), doc[returns.start():]
+    wrapper.__doc__ = head + "\n" + textwrap.indent(_PRICE_ARGS, returns.group(1)) + tail
     return wrapper
 
 
@@ -143,7 +203,7 @@ class GeometricBrownianMotion(BaseSynthetic):
         )
         self.mu = mu
 
-    @_cointegrable
+    @_price_transform
     def transform(self, matrix: pd.DataFrame | np.ndarray = None, copula=None) -> pd.Series | pd.DataFrame:
         """
         Generate synthetic Geometric Brownian Motion (GBM) data.
@@ -280,7 +340,7 @@ class Heston(BaseSynthetic):
         self.theta = theta
         self.nu = nu
 
-    @_cointegrable
+    @_price_transform
     def transform(self, matrix: pd.DataFrame | np.ndarray = None, copula=None) -> pd.Series | pd.DataFrame:
         """
         Generate synthetic Heston model data.
@@ -399,7 +459,8 @@ class Merton(BaseSynthetic):
     diffusion process. These jumps are combined with a geometric brownian
     motion (log returns) to produce the Merton model. Each step draws a
     Poisson number of jumps, each normal in log, and the drift is compensated
-    for the jumps (Glasserman, 2004, section 3.5.1).
+    for the jumps (Glasserman, 2004, section 3.5.1). After `transform`, `jumps`
+    holds each step's jumps, in log (0 on most steps).
 
     Example
     -------
@@ -444,7 +505,7 @@ class Merton(BaseSynthetic):
         self.mu = mu
         self.jump_mu = jump_mu
 
-    @_cointegrable
+    @_price_transform
     def transform(self, matrix: pd.DataFrame | np.ndarray = None, copula=None) -> pd.Series | pd.DataFrame:
         """
         Generate synthetic Merton model data.
@@ -557,7 +618,7 @@ class LevyStable(BaseSynthetic):
         self.alpha = alpha
         self.beta = beta
 
-    @_cointegrable
+    @_price_transform
     def transform(self, matrix: pd.DataFrame | np.ndarray = None, copula=None) -> pd.Series | pd.DataFrame:
         """
         Generate synthetic data using the Levy Stable Process model.
@@ -1187,7 +1248,7 @@ class Seasonal(BaseSynthetic):
         self.omega = omega
         self.peak = peak
 
-    @_cointegrable
+    @_price_transform
     def transform(self, matrix: pd.DataFrame | np.ndarray = None, copula=None) -> pd.Series | pd.DataFrame:
         """
         Generate seasonal GBM prices.
@@ -1301,7 +1362,7 @@ class Cyclical(BaseSynthetic):
         self.period = period
         self.halflife = halflife
 
-    @_cointegrable
+    @_price_transform
     def transform(self, matrix: pd.DataFrame | np.ndarray = None, copula=None) -> pd.Series | pd.DataFrame:
         """
         Generate cyclical GBM prices.
@@ -1345,11 +1406,13 @@ def _jumps(m) -> np.ndarray:
     Merton's jumps as log steps: a Poisson number per step, each normal in log
     (n of them sum to a normal with mean n * jump_mu and variance n * var),
     less the compensator lmbda * (exp(jump_mu + var / 2) - 1) * delta, so that
-    E[exp(step)] = 1 and the jumps leave the mean price unchanged.
+    E[exp(step)] = 1 and the jumps leave the mean price unchanged. Sets
+    `m.jumps`, each step's jumps in log, and their count (for OHLC bars).
     """
     rng = m._rng(4)
     count = rng.poisson(m.lmbda * m.delta, size=(m.length, m.num_paths))
     jump = count * m.jump_mu + np.sqrt(count * m.var) * rng.standard_normal(count.shape)
+    m.jumps, m._jump_count = m.to_pandas(jump), count
     return jump - m.lmbda * (np.exp(m.jump_mu + 0.5 * m.var) - 1) * m.delta
 
 
@@ -1399,8 +1462,23 @@ class _Jumps:
         self.jump_mu = jump_mu
         self.var = var
 
-    @_cointegrable
+    @_price_transform
     def transform(self, matrix=None, copula=None):
+        """
+        The engine's prices with Merton's jumps on top.
+
+        Parameters
+        ----------
+        matrix : pd.DataFrame or np.array, optional
+            As in the engine's `transform`.
+        copula : object, optional
+            As in the engine's `transform`.
+
+        Returns
+        -------
+        pd.Series | pd.DataFrame
+            The prices.
+        """
         return _on_top(self, super().transform(matrix, copula), _jumps(self))
 
 
@@ -1413,8 +1491,23 @@ class _Season:
         self.omega = omega
         self.peak = peak
 
-    @_cointegrable
+    @_price_transform
     def transform(self, matrix=None, copula=None):
+        """
+        The engine's prices with Seasonal's season on top.
+
+        Parameters
+        ----------
+        matrix : pd.DataFrame or np.array, optional
+            As in the engine's `transform`.
+        copula : object, optional
+            As in the engine's `transform`.
+
+        Returns
+        -------
+        pd.Series | pd.DataFrame
+            The prices.
+        """
         return _on_top(self, super().transform(matrix, copula), _season(self))
 
 
@@ -1427,8 +1520,23 @@ class _Cycle:
         self.period = period
         self.halflife = halflife
 
-    @_cointegrable
+    @_price_transform
     def transform(self, matrix=None, copula=None):
+        """
+        The engine's prices with Cyclical's cycle on top.
+
+        Parameters
+        ----------
+        matrix : pd.DataFrame or np.array, optional
+            As in the engine's `transform`.
+        copula : object, optional
+            As in the engine's `transform`.
+
+        Returns
+        -------
+        pd.Series | pd.DataFrame
+            The prices.
+        """
         return _on_top(self, super().transform(matrix, copula), _cycle(self))
 
 
@@ -1438,8 +1546,9 @@ class Bates(_Jumps, Heston):
 
     Takes Heston's parameters, and Merton's `lmbda`, `jump_mu` and `var` as
     keywords. The jumps are compensated, so E[S_T] = start_value exp(rf T).
-    `variance` is Heston's; `matrix` and `copula` tie the price shocks across
-    paths, and the jumps stay independent.
+    `variance` is Heston's and `jumps` holds each step's jumps, in log;
+    `matrix` and `copula` tie the price shocks across paths, and the jumps
+    stay independent.
 
     Example
     -------
@@ -1486,80 +1595,93 @@ class CyclicalMerton(_Cycle, Merton):
     """
 
 
-class Cointegrated:
+def _intraday(m):
     """
-    A price model's paths, made cointegrated: each spread, a weighted sum of
-    the legs' log prices, reverts to its level with a known half-life.
-
-    Note
-    ----
-    Spread k is s_k = weights[k] . log P. Each step, the legs close the share
-    1 - phi_k of the spread's gap to its level, phi_k = 2^(-1 / halflife_k),
-    so exactly
-
-    s_{k,t} - level_k = phi_k (s_{k,t-1} - level_k) + e_{k,t}
-
-    where e_{k,t} is the spread's own shock in the model's output. The
-    correction at t uses the spreads up to t - 1 only: each leg's return
-    changes by a term known one step ahead, so there is no look-ahead, and
-    the legs' shocks, and their copula, stay as the model drew them. The legs
-    not in `fixed` share each correction in the smallest way that moves only
-    its own spread (loadings A = W'(WW')^-1 over the free legs, so W A = I).
-    With the default weights and one half-life, the legs share one trend and
-    every pair of legs reverts with that half-life. When a spread's shocks
-    have a mean d per step (legs with different drifts, or weights that do
-    not sum to 0), it reverts to level + d / (1 - phi) instead of level.
-
-    Attributes
-    ----------
-    model : BaseSynthetic
-        A price model with two or more paths, the legs: any model whose
-        `transform(matrix, copula)` returns prices.
-    halflife : float or np.ndarray
-        Each spread's half-life, in steps: one value, one per spread, one per
-        row (for a break: 20, then inf), or one per row and spread. np.inf
-        leaves the legs unchanged: the matched null.
-    weights : array-like, optional
-        One row per spread, one column per leg: the weights on the legs' log
-        prices ([1, -0.7] is a pair with a hedge ratio of 0.7). Default: every
-        leg against the first, so the legs share one trend.
-    level : float or array-like, optional
-        The level each spread reverts to. Default: its first value.
-    fixed : list of int, optional
-        Legs that never move, such as a market index or an ETF. Default: none.
-
-    After `transform`, `legs` holds the model's output before the correction
-    (the matched null) and `spreads` the spreads behind each row.
-
-    Example
-    -------
-    >>> pair = Cointegrated(GeometricBrownianMotion(504, 2, seed=5), halflife=20)
-    >>> prices = pair.transform()
+    Each step's diffusion variance, its jumps and their count (T x N), after
+    `transform`: what the OHLC bridge needs so that the open does not predict
+    the rest of the step.
     """
+    if isinstance(m, LevyStable):
+        raise ValueError("ohlc needs each step's variance; LevyStable's stable steps have none.")
+    shape = (m.length, m.num_paths)
+    if isinstance(m, Heston):
+        var = m.variance.to_numpy().reshape(shape) * m.delta
+    else:
+        var = np.full(shape, m.sigma**2 * m.delta)
+    if isinstance(m, (Cyclical, _Cycle)):
+        # The cycle's own shock, of variance amplitude^2 (1 - rho^2) per step
+        var = var + m.amplitude**2 * (1 - 0.5 ** (2 * m.delta / m.halflife))
+    if isinstance(m, (Merton, _Jumps)):
+        return var, m.jumps.to_numpy().reshape(shape), m._jump_count
+    return var, np.zeros(shape), np.zeros(shape, dtype=int)
 
-    def __init__(self, model, halflife, weights=None, level=None, fixed=()):
-        self.model = model
-        self.halflife = halflife
-        self.weights = weights
-        self.level = level
-        self.fixed = fixed
 
-    def transform(self, matrix: pd.DataFrame | np.ndarray = None, copula=None) -> pd.DataFrame:
-        """
-        Make the model's paths, then pull each spread to its level.
+def _bars(m, prices, matrix, copula, overnight, slices=8):
+    """
+    Open, high, low and close bars around a price model's closes (its `ohlc`
+    argument). Each step's log move is a Brownian bridge, in the step's own
+    variance-time, from the previous close to this one: the open is the bridge
+    at the `overnight` share of the step, and the high and low are its exact
+    maximum and minimum over the session, drawn on `slices`. The bridge uses
+    each model's own variance per step and places each jump at its own random
+    time, so the open does not predict the rest of the step. Its draws come
+    from the model's stream 5, with the model's `matrix` or `copula`. The
+    closes are the model's, unchanged.
+    """
+    if not 0 <= overnight < 1:
+        raise ValueError("ohlc (the overnight share) must be in [0, 1).")
+    var, jumps, count = _intraday(m)
+    shape = (m.length, m.num_paths)
+    rng = m._rng(5)  # the bars' own stream
+    # The bridge's normal draws, as dependent across paths as the model's shocks
+    if copula is not None:
+        z = norm.ppf(m._copula_uniforms(copula, m.length * slices, rng, matrix))
+    else:
+        z = rng.standard_normal((m.length * slices, m.num_paths))
+        if matrix is not None:
+            z = m.cholesky_transform(z, matrix)
+    z = z.reshape(m.length, slices, m.num_paths)
 
-        Parameters
-        ----------
-        matrix : pd.DataFrame or np.array, optional
-            Passed to the model's `transform`.
-        copula : object, optional
-            Passed to the model's `transform`.
+    # Each of a step's n jumps lands overnight with probability `overnight`, so
+    # the overnight and session jumps are independent, as Poisson arrivals are;
+    # given the step's total, the k that land overnight sum to a normal with
+    # mean total k / n and variance var k (n - k) / n
+    k = rng.binomial(count, overnight)
+    n = np.maximum(count, 1)
+    jump_var = getattr(m, 'var', 0.0)
+    night = jumps * k / n + np.sqrt(jump_var * k * (count - k) / n) * rng.standard_normal(shape)
+    day = jumps - night
 
-        Returns
-        -------
-        pd.DataFrame
-            The legs; the first row is the model's.
-        """
-        self.legs = self.model.transform(matrix, copula)
-        prices, self.spreads = _cointegrate(self.legs, self.halflife, self.weights, self.level, self.fixed)
-        return prices
+    # A Brownian bridge in each step's variance-time, from the previous close
+    # to this close less its jumps: at the open, then at the ends of the
+    # session's slices
+    c1 = np.log(prices.to_numpy(dtype=float)).reshape(shape)
+    c0 = np.vstack([np.full((1, m.num_paths), np.log(getattr(m, 'start_value', 100.0))), c1[:-1]])
+    times = np.r_[0.0, overnight + (1 - overnight) * np.arange(slices + 1) / slices]
+    x = np.empty(shape + (len(times),))
+    x[..., 0], end = c0, c1 - jumps
+    for i in range(1, len(times) - 1):
+        p, t = times[i - 1], times[i]
+        x[..., i] = (
+            x[..., i - 1] + (t - p) / (1 - p) * (end - x[..., i - 1])
+            + np.sqrt((t - p) * (1 - t) / (1 - p) * var) * z[:, i - 1]
+        )
+    x[..., -1] = end
+    # The overnight jumps before the open, the session's at one random slice end
+    after = 2 + rng.integers(0, slices, shape)
+    point = np.arange(len(times))
+    x += night[..., None] * (point >= 1) + day[..., None] * (point >= after[..., None])
+
+    # Exact high and low of a Brownian bridge over each slice, from its ends
+    a, b = x[..., 1:-1], x[..., 2:]
+    tau = (1 - overnight) / slices * var[..., None]
+    high = (a + b + np.sqrt((b - a)**2 - 2 * tau * np.log(rng.random(a.shape)))) / 2
+    low = (a + b - np.sqrt((b - a)**2 - 2 * tau * np.log(rng.random(a.shape)))) / 2
+    o, c = np.exp(x[..., 1]), prices.to_numpy(dtype=float).reshape(shape)
+    # The high and low hold the open and close; this makes it exact after rounding
+    bars = dict(
+        Open=o,
+        High=np.maximum(np.exp(high.max(-1)), np.maximum(o, c)),
+        Low=np.minimum(np.exp(low.min(-1)), np.minimum(o, c)),
+    )
+    return pd.concat({**{f: m.to_pandas(v) for f, v in bars.items()}, 'Close': prices}, axis=1)

@@ -3734,7 +3734,7 @@ L 567.092924 168.91476
     <text style="font-size: 9px; font-family: 'Inter', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif; text-anchor: start; fill: #52514e" x="44.522634" y="51.878966" transform="rotate(-0 44.522634 51.878966)">the model's five legs: no edge</text>
    </g>
    <g id="text_9">
-    <text style="font-size: 9px; font-family: 'Inter', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif; text-anchor: start; fill: #52514e" x="39.244146" y="32.13895" transform="rotate(-0 39.244146 32.13895)">Five GBM legs (μ = 8%, σ = 25%) from one model, before and after Cointegrated</text>
+    <text style="font-size: 9px; font-family: 'Inter', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif; text-anchor: start; fill: #52514e" x="39.244146" y="32.13895" transform="rotate(-0 39.244146 32.13895)">Five GBM legs (μ = 8%, σ = 25%) from one model, before and after cointegrate</text>
    </g>
    <g id="text_10">
     <text style="font-weight: 700; font-size: 12px; font-family: 'Inter', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif; text-anchor: start; fill: #0b0b0b" x="39.244146" y="14.70024" transform="rotate(-0 39.244146 14.70024)">Five legs that share one trend: the default weights tie every leg to the first</text>
@@ -7465,7 +7465,7 @@ L 567.092924 310.62976
 " style="fill: none; stroke: #c3c2b7; stroke-width: 0.8; stroke-linejoin: miter; stroke-linecap: square"/>
    </g>
    <g id="text_26">
-    <text style="font-size: 9px; font-family: 'Inter', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif; text-anchor: start; fill: #52514e" x="44.522634" y="193.593966" transform="rotate(-0 44.522634 193.593966)">Cointegrated, halflife = 20 days: every pair reverts</text>
+    <text style="font-size: 9px; font-family: 'Inter', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif; text-anchor: start; fill: #52514e" x="44.522634" y="193.593966" transform="rotate(-0 44.522634 193.593966)">cointegrate = 20 days: every pair reverts</text>
    </g>
   </g>
  </g>

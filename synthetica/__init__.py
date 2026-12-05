@@ -31,6 +31,5 @@ __all__ = [
     "SeasonalHeston",
     "CyclicalHeston",
     "SeasonalMerton",
-    "CyclicalMerton",
-    "Cointegrated"
+    "CyclicalMerton"
 ]

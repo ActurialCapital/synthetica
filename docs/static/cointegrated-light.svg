@@ -1168,7 +1168,7 @@ L 572.99976 180.934262
     <text style="font-size: 9px; font-family: 'Inter', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif; text-anchor: start; fill: #52514e" x="41.981412" y="31.89856" transform="rotate(-0 41.981412 31.89856)">Two GBM legs (μ = 8%, σ = 25%) with a 20-day half-life; below, their spread at three half-lives</text>
    </g>
    <g id="text_11">
-    <text style="font-weight: 700; font-size: 12px; font-family: 'Inter', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif; text-anchor: start; fill: #0b0b0b" x="41.981412" y="14.70024" transform="rotate(-0 41.981412 14.70024)">Cointegrated: the same two legs, with and without a planted edge</text>
+    <text style="font-weight: 700; font-size: 12px; font-family: 'Inter', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif; text-anchor: start; fill: #0b0b0b" x="41.981412" y="14.70024" transform="rotate(-0 41.981412 14.70024)">cointegrate: the same two legs, with and without a planted edge</text>
    </g>
   </g>
   <g id="axes_2">

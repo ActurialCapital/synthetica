@@ -9,8 +9,8 @@
 
 **synthetica** generates synthetic time series: prices, rates and signals from fifteen stochastic
 models, with seeds that reproduce exactly, dependence across paths from a correlation matrix or
-any vine copula, and legs cointegrated with a known half-life. Use it to test trading and
-forecasting code on data whose true properties you know.
+any vine copula, legs cointegrated with a known half-life, and OHLC bars around the closes. Use it
+to test trading and forecasting code on data whose true properties you know.
 
 Each model takes an exact step where the maths allows it (GBM, Merton, Seasonal, Ornstein–Uhlenbeck) and a
 published low-bias scheme where it does not (Heston, CIR), and each has a property test that checks
@@ -18,8 +18,8 @@ it against its closed form.
 
 **Contents:** [Installation](#installation) · [Quick start](#quick-start) ·
 [How it works](#how-it-works) · [Models](#models) · [Dependence across paths](#dependence-across-paths) ·
-[Cointegration](#cointegration) · [Reproducibility](#reproducibility) · [Testing](#testing) ·
-[Contributing](#contributing) · [License](#license)
+[Cointegration](#cointegration) · [OHLC bars](#ohlc-bars) · [Reproducibility](#reproducibility) ·
+[Testing](#testing) · [Contributing](#contributing) · [License](#license)
 
 ## Installation
 
@@ -69,6 +69,7 @@ flowchart TD
     seed --> s1["stream 1: the model's own draws<br/>variance shocks,<br/>stable draws, inputs"]
     seed --> s3["stream 3: the cycle"]
     seed --> s4["stream 4: the jumps"]
+    seed --> s5["stream 5: OHLC bars"]
     s0 -- "default" --> ind["independent shocks"]
     s0 -- "matrix=" --> chol["Cholesky factor:<br/>Gaussian dependence"]
     s2 -- "copula=" --> cop["any copula: its sample(n, seeds),<br/>then the inverse normal CDF"]
@@ -79,14 +80,18 @@ flowchart TD
     s3 --> step
     s4 --> step
     step --> out["prices from 100, or levels"]
+    out -- "ohlc=" --> bars["open, high, low<br/>around the closes"]
+    s5 --> bars
     out --> pdx["pandas Series or DataFrame<br/>indexed by dates"]
+    bars --> pdx
 ```
 
-Every random number comes from `seed`, split into five independent numpy streams, so the draws of
+Every random number comes from `seed`, split into six independent numpy streams, so the draws of
 one stream never shift another's. Stream 0 is the white noise, normal with mean `mean` and standard
 deviation `sigma * sqrt(delta)`, drawn once and cached in `model.white_noise`; stream 1 holds each
 model's own draws (Heston's shocks, the stable draws, NARMA's inputs); stream 2 feeds a copula;
-stream 3 drives the cycle and stream 4 the jumps, in every model that has them. Across paths the
+stream 3 drives the cycle and stream 4 the jumps, in every model that has them, and stream 5 the
+OHLC bars. Across paths the
 noise is independent by default; `matrix` mixes it with its Cholesky factor (around `mean`, so each
 path keeps its mean and scale), and `copula` replaces it with the copula's draws, mapped through the
 inverse normal CDF to the same mean and scale. Each model then runs its own step on that noise: the
@@ -1034,47 +1039,52 @@ into an infinite shock, and the price into 0 or infinity.
 
 ## Cointegration
 
-`sth.Cointegrated` wraps any price model with two or more paths and makes its legs cointegrated:
-each spread, a weighted sum of the legs' log prices, reverts to a level with a half-life you choose.
-That is a planted edge, known exactly, to test a pair or basket strategy on. With `halflife=np.inf`
-the legs come back unchanged, which is the matched null: the same legs, no edge.
+Every price model's `transform` takes `cointegrate=`: its paths become legs whose spreads, weighted
+sums of the legs' log prices, revert to a level with the half-life you give. That is a planted edge,
+known exactly, to test a pair or basket strategy on. With `cointegrate=np.inf` the legs come back
+unchanged, and with the same seed they are the same legs: the matched null.
 
 ```math
-s_{k,t} = w_k \cdot \log P_t, \qquad s_{k,t} - L_k = \phi_k\,(s_{k,t-1} - L_k) + e_{k,t}, \qquad \phi_k = 2^{-1/h_k}
+s_{k,t} = w_k \cdot \log P_t, \qquad s_{k,t} - L_{k,t-1} = \phi_k\,(s_{k,t-1} - L_{k,t-1}) + e_{k,t}, \qquad \phi_k = 2^{-1/h_k}
 ```
 
 What the code does each step: the legs close the share $1 - \phi_k$ of each spread's gap to its
-level, so the equation holds exactly, with $e_{k,t}$ the spread's own shock in the model's output.
-The correction uses the spreads up to $t - 1$ only: each leg's return changes by a term known one
-step ahead, so there is no look-ahead, and the legs' shocks, and their copula, stay as the model
-drew them. The legs not in `fixed` share each correction in the smallest way that moves only its
-own spread. `transform(matrix=..., copula=...)` passes both to the model.
+level at the step before, so the equation holds exactly, with $e_{k,t}$ the spread's own shock in
+the model's output. The correction uses the spreads and the level up to $t - 1$ only: each leg's
+return changes by a term known one step ahead, so there is no look-ahead, and the legs' shocks, and
+their copula, stay as the model drew them. The legs not in `fixed` share each correction in the
+smallest way that moves only its own spread. The level models (`MeanReverting`, `CIR`,
+`AutoRegressive`, `NARMA`) do not take `cointegrate`: their levels can be negative.
 
-| Parameter | Meaning | Default |
+| Keyword argument | Meaning | Default |
 |---|---|---|
-| `model` | the legs: any price model with two or more paths (GBM, Heston, Bates, ...) | |
-| `halflife` | $h$, each spread's half-life in steps: one value, one per spread, one per row (a break), or one per row and spread; `np.inf` for no reversion | |
-| `weights` | $w$, one row per spread and one column per leg: the weights on the log prices (`[1, -0.7]` is a pair with a hedge ratio of 0.7) | every leg against the first |
-| `level` | $L$, the level each spread reverts to | each spread's first value |
-| `fixed` | legs that never move, such as a market index or an ETF | none |
+| `cointegrate` | $h$, each spread's half-life in steps: one value, one per spread, one per row (a break), or one per row and spread; `np.inf` for no pull | |
+| `weights` | $w$, one row per spread and one column per path: the weights on the log prices (`[1, -0.7]` is a pair with a hedge ratio of 0.7) | every path against the first |
+| `level` | $L$, the level each spread reverts to: one value, one per spread, one per row (a moving level, such as a random walk), or one per row and spread | each spread's value just before its first finite half-life |
+| `fixed` | paths that never move, such as a market index or an ETF | none |
 
-After `transform`, `legs` holds the model's output before the correction (the null) and `spreads`
-the spreads behind each row. When a spread's shocks have a mean $d$ per step (legs with different
-drifts, or weights that do not sum to 0), it reverts to $L + d/(1 - \phi)$ instead of $L$.
+After `transform`, `model.spreads` holds the spreads behind each row (`None` after a call without
+`cointegrate`). The default level is where the spread stands when the pull starts, so an edge that
+starts late does not first pull back to where the spread began. A `level` with one value per row,
+such as a random walk, gives a spread that reverts to a level that itself wanders (partial
+cointegration); the pull uses yesterday's level, so this has no look-ahead either. When a spread's
+shocks have a mean $d$ per step (legs with different drifts, or weights that do not sum to 0), it
+reverts to $L + d/(1 - \phi)$ instead of $L$.
 
 ```python
 import numpy as np
 import synthetica as sth
 
 model = sth.GeometricBrownianMotion(504, 2, mu=0.08, sigma=0.25, seed=5)
-pair = sth.Cointegrated(model, halflife=20)
-prices = pair.transform()   # a planted edge: a 20-day half-life
-null = pair.legs            # the same legs, no edge
-spread = pair.spreads       # the true spread behind each row
+prices = model.transform(cointegrate=20)     # a planted edge: a 20-day half-life
+spread = model.spreads                       # the true spread behind each row
+null = model.transform(cointegrate=np.inf)   # the same legs (same seed), no edge
 
 # The edge stops after a year: a pair that breaks
-broken = sth.Cointegrated(model, np.r_[np.full(252, 20.0), np.full(252, np.inf)]).transform()
+broken = model.transform(cointegrate=np.r_[np.full(252, 20.0), np.full(252, np.inf)])
 ```
+
+Set `seed`: with `seed=None` each call draws new legs, and the null no longer shares them.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/static/cointegrated-dark.svg">
@@ -1086,32 +1096,24 @@ it stays within 0.23 of its level, with a standard deviation of 0.085 (0.079 in 
 legs move together. With the edge stopping after a year, the spread follows the 20-day one, then
 wanders off to −0.58: the pair has broken.
 
-**Or as an argument (under trial: one of the two forms will stay).** Every price model's `transform`
-also takes `cointegrate` (the half-life), `weights`, `level` and `fixed`, with the same maths, and
-keeps the spreads in `model.spreads`. The level models (`MeanReverting`, `CIR`, `AutoRegressive`,
-`NARMA`) do not take it, since their levels can be negative.
-
-```python
-model = sth.GeometricBrownianMotion(504, 2, mu=0.08, sigma=0.25, seed=5)
-prices = model.transform(cointegrate=20)   # the same prices as Cointegrated(model, 20).transform()
-spread = model.spreads
-null = model.transform()                   # same seed: the same legs, no edge
-```
-
-More legs work the same way. With the default weights, every leg is tied to the first, so the legs
+More legs work the same way. With the default weights, every path is tied to the first, so the legs
 share one trend and every pair of them reverts with the same half-life:
 
 ```python
 # Five legs: all 10 pairs revert with a 20-day half-life
-five = sth.Cointegrated(sth.GeometricBrownianMotion(756, 5, seed=11), halflife=20).transform()
+five = sth.GeometricBrownianMotion(756, 5, seed=11).transform(cointegrate=20)
 
 # An ETF against three of its stocks; the ETF never moves
-basket = sth.Cointegrated(sth.GeometricBrownianMotion(756, 4, seed=2), 20,
-                          weights=[1, -0.5, -0.3, -0.2], fixed=[0]).transform()
+basket = sth.GeometricBrownianMotion(756, 4, seed=2).transform(
+    cointegrate=20, weights=[1, -0.5, -0.3, -0.2], fixed=[0])
 
-# Two separate pairs on Heston legs, with their own half-lives; leg 5 stays free
-two = sth.Cointegrated(sth.Heston(756, 5, seed=3), [10, 40],
-                       weights=[[1, -1, 0, 0, 0], [0, 0, 1, -1, 0]]).transform()
+# Two separate pairs on Heston legs, with their own half-lives; path 5 stays free
+two = sth.Heston(756, 5, seed=3).transform(
+    cointegrate=[10, 40], weights=[[1, -1, 0, 0, 0], [0, 0, 1, -1, 0]])
+
+# A pair that reverts to a level that wanders: a random walk, one value per row
+walk = np.cumsum(np.random.default_rng(0).normal(0, 0.005, 756))
+partial = sth.GeometricBrownianMotion(756, 2, seed=4).transform(cointegrate=20, level=walk)
 ```
 
 <picture>
@@ -1123,12 +1125,86 @@ The same five legs without and with the edge: on their own they end anywhere fro
 pairs up to 1.00 apart in log; cointegrated, every pair stays within 0.33 and they end between 89
 and 101. With different half-lives per spread, the pairs that mix two spreads still revert, but not
 with one half-life.
-**Tested:** for a pair with a hedge ratio (on Heston legs), a break, a basket with a fixed leg and
-two pairs with their own half-lives, every spread is the AR(1) above to 1e-12, and the fixed and
-free legs are unchanged; with the default weights all 10 pairs of 5 legs are; changing a leg from
-row t on leaves every correction up to row t unchanged; `halflife=np.inf` returns the model's own
-output bit for bit; and the `cointegrate` argument gives the wrapper's prices and spreads bit for bit
-(GBM, Heston, Bates, CyclicalMerton), while the level models refuse it.
+**Tested:** for a pair with a hedge ratio (on Heston legs), a break, an edge that starts late, a
+moving level, a basket with a fixed leg and two pairs with their own half-lives, every spread is the
+AR(1) above to 1e-12, and the fixed and free legs are unchanged; with the default weights all 10
+pairs of 5 legs are; changing a leg or the level from row t on leaves every correction up to row t
+unchanged; `cointegrate=np.inf` returns the model's own output bit for bit; `spreads` never holds
+a previous call's spreads; booleans, and `weights`, `level` or `fixed` without `cointegrate`, raise;
+and the level models refuse it.
+
+## OHLC bars
+
+Every price model's `transform` also takes `ohlc=`, the share of each step's variance before the
+open, and then returns open, high, low and close bars around its closes, which stay as they are.
+Use it when a backtest fills at the next open, puts a stop between the low and the high, or
+measures time by the range. It combines with `cointegrate`.
+
+What the code does each step: the log price from the previous close to this one is a Brownian
+bridge in the step's own variance-time. The open is the bridge at the `overnight` share of the step,
+and the high and low are its exact maximum and minimum over the session, drawn on 8 slices. Each
+jump lands at a random time: overnight with probability `overnight`, else at a random time of the
+session. The bridge's draws use the model's `matrix` or `copula`, so the legs move together within
+the step as they do from close to close, and come from their own stream (5) of the model's seed.
+
+The bridge must use each step's true variance. If it is too small, the open already holds part of
+the step's move, and a strategy that fills at the open finds an edge that is not there. Measured
+over 100,000 bars with `overnight=0.3` (the correlation of the overnight move with the open-to-close
+move must be 0):
+
+| Bars built from | Correlation | Overnight share |
+|---|---|---|
+| GBM, with σ²Δ | −0.003 | 0.30 |
+| Heston, with its own `variance` | +0.002 | 0.30 |
+| Heston, with a constant variance (wrong) | +0.051 | 0.28 |
+| Cyclical, with the cycle's own shock | +0.005 | 0.30 |
+| Cyclical, without it (wrong) | +0.236 | 0.21 |
+| Merton, with each jump at its own random time | +0.000 | 0.30 |
+| Merton, with the jumps ignored (wrong) | +0.475 | 0.16 |
+
+So each model gives the bridge what it knows:
+
+| Model | Variance per step | Jumps |
+|---|---|---|
+| `GeometricBrownianMotion`, `Seasonal` | $\sigma^2\Delta$ | none |
+| `Heston` | its `variance` × Δ, step by step | none |
+| `Merton` | $\sigma^2\Delta$ | its `jumps`, each placed at its own random time |
+| `Cyclical` | $\sigma^2\Delta + A^2(1 - \varrho^2)$, the cycle's own shock | none |
+| `Bates` and the other combined models | the engine's, plus the cycle's | the jumps' |
+| with `cointegrate` | the model's: the correction is known a step ahead, so the bridge is unchanged | the model's |
+| `LevyStable` | not supported: its stable steps have no variance (raises an error) | |
+
+`ohlc` is in [0, 1): 0 opens at the previous close; US stocks have about 0.2 to 0.3. The level
+models do not take it. `transform(ohlc=...)` returns one DataFrame with columns `Open`, `High`, `Low`
+and `Close`, each with one column per leg (or the four alone for one path); the closes are the
+model's.
+
+```python
+import numpy as np
+import synthetica as sth
+
+bates = sth.Bates(63, 2, rho=-0.7, lmbda=4, jump_mu=-0.06, var=0.03**2, seed=2)
+bars = bates.transform(cointegrate=20, ohlc=0.3)   # a cointegrated Bates pair, as bars
+opens = bars["Open"]                               # one column per leg
+leg1 = bars.xs("path_1", axis=1, level=1)          # one leg's Open, High, Low, Close (as vectorbt's Data takes)
+```
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/static/ohlc-dark.svg">
+  <img alt="63 days of daily OHLC bars for the two legs of a cointegrated Bates pair, each bar a vertical line from low to high with the open ticked on the left and the close on the right; on day 34 leg 1 opens about 7% below its previous close, a jump that landed overnight" src="docs/static/ohlc-light.svg" width="100%">
+</picture>
+
+Three months of a cointegrated Bates pair. Most opens sit near the previous close, with 30% of the
+day's variance overnight; on day 34 a jump landed overnight and leg 1 opens about 7% below its
+previous close. Over 100,000 bars with these settings, the overnight move does not predict the rest
+of the day (correlation 0.006) and holds 29.4% of its variance.
+**Tested:** for GBM, Heston, Cyclical, Merton and Bates (100 jumps a year), a cointegrated pair and one with a
+moving level,
+the overnight and open-to-close moves are uncorrelated and the overnight share is `overnight`; the
+squared log range matches Parkinson's $4\ln 2$ times the session's variance (GBM, Heston); the high
+and low hold the open and close, and the closes are the model's; with a matrix, the legs' overnight
+moves correlate at its ρ; with a random-walk `level` the open still does not predict the rest of the
+day; and LevyStable, `ohlc=1` and `ohlc=True` raise.
 
 ## Reproducibility
 
@@ -1140,7 +1216,7 @@ output bit for bit; and the `cointegrate` argument gives the wrapper's prices an
   and synthetica does not change your own `np.random` draws.
 - `seed=None` draws fresh numbers, so each new model differs. One model caches its white noise in
   `model.white_noise`, so calling `transform()` on it again repeats that noise, while its stream 1
-  to 4 draws (copula draws, cycles, jumps, ...) are new on each call. Setting `seed`, `mean`, `delta` or
+  to 5 draws (copula draws, cycles, jumps, bars, ...) are new on each call. Setting `seed`, `mean`, `delta` or
   `sigma` on the model clears the cache.
 - The dates are not seeded: an integer `length` gives that many dates at `freq` (daily by default),
   ending today. Pass a `pd.DatetimeIndex` as `length` to fix them as well.
@@ -1175,7 +1251,8 @@ The dev dependencies (pytest, statsmodels, pyvinecopulib) come with `uv sync`.
 | Copula, own innovations | `Heston`, `LevyStable` and `NARMA` outputs carry the copula's Kendall's τ. |
 | Copula column order | An uneven 3-path vine puts each pair's τ on the right paths. |
 | Copula plumbing | Every model takes a copula reproducibly; `matrix` with `copula`, or a copula of the wrong dimension, raises. |
-| `Cointegrated` | Every spread is an exact AR(1) with φ = 2^(−1/h), driven by its own shock in the model's output (a pair with a hedge ratio, a break, a basket with a fixed leg, two pairs with their own half-lives); with the default weights all 10 pairs of 5 legs are; the correction at t uses the spreads up to t − 1; `halflife=np.inf` returns the model's output; bad inputs raise; the `cointegrate` argument of `transform` gives the same prices and spreads, and the level models refuse it. |
+| `cointegrate` | Every spread is an exact AR(1) with φ = 2^(−1/h), driven by its own shock in the model's output (a pair with a hedge ratio, a break, a late start, a moving level, a basket with a fixed leg, two pairs with their own half-lives); with the default weights all 10 pairs of 5 legs are; the correction at t uses the spreads and the level up to t − 1; `cointegrate=np.inf` returns the model's output; `spreads` is reset on each call; bad inputs raise; the level models refuse it. |
+| `ohlc` | The overnight move does not predict the open-to-close move and holds the `ohlc` share (GBM, Heston, Cyclical, Merton, Bates, a cointegrated pair, a moving level); Parkinson's range matches the session's variance; high and low hold open and close; with a matrix the legs' overnight moves correlate at ρ; LevyStable, `ohlc=1` and booleans are refused. |
 | Noise (`tests/test_base.py`) | `matrix` keeps each path's mean and scale and sets the correlation; a matrix that is not positive definite is repaired; the white noise cache and its setters; dates pass through, and an integer `length` gives that many dates at any `freq`. |
 
 Tolerances are about 5 standard errors of the estimate (or 5 standard deviations over seeds), so a

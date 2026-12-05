@@ -392,20 +392,9 @@ class Merton(BaseSynthetic):
         pd.Series | pd.DataFrame
             Data containing synthetic Merton model data.
         """
-        rng = self._rng(1)
-        # Jumps: a Poisson number per step, each normal in log; n normal jumps
-        # sum to a normal with mean n * jump_mu and variance n * var
-        count = rng.poisson(
-            self.lmbda * self.delta, size=(self.length, self.num_paths)
-        )
-        jump = (
-            count * self.jump_mu
-            + np.sqrt(count * self.var) * rng.standard_normal(count.shape)
-        )
-        # Ito term and jump compensator, so that E[S_t] = S_0 exp(mu t)
-        compensator = self.lmbda * (np.exp(self.jump_mu + 0.5 * self.var) - 1)
-        drift = (self.mu - 0.5 * self.sigma**2 - compensator) * self.delta
-        prices = self.to_prices(self._noise(matrix, copula) + drift + jump)
+        # The jumps are compensated, so that E[S_t] = S_0 exp(mu t)
+        drift = (self.mu - 0.5 * self.sigma**2) * self.delta
+        prices = self.to_prices(self._noise(matrix, copula) + drift + _jumps(self))
 
         return self.to_pandas(prices)
 
@@ -1144,11 +1133,8 @@ class Seasonal(BaseSynthetic):
         pd.Series | pd.DataFrame
             Prices starting one step after 100.
         """
-        # Step-end times from the start; the season is the same for every path
-        t = self.delta * np.arange(self.length + 1).reshape(-1, 1)
-        season = self.amplitude * np.cos(2 * np.pi * self.omega * (t - self.peak))
         drift = (self.mu - 0.5 * self.sigma**2) * self.delta
-        log_returns = self._noise(matrix, copula) + drift + np.diff(season, axis=0)
+        log_returns = self._noise(matrix, copula) + drift + _season(self)
 
         return self.to_pandas(self.to_prices(log_returns))
 
@@ -1260,26 +1246,162 @@ class Cyclical(BaseSynthetic):
         pd.Series | pd.DataFrame
             Prices starting one step after 100.
         """
-        rng = self._rng(3)  # the cycle's own stream: on stream 1 a cycle step was Heston's next price shock
-        lam = 2 * np.pi * self.delta / self.period
-        rho = 0.5 ** (self.delta / self.halflife)
-        shock = self.amplitude * np.sqrt(1 - rho**2)
-        cycle = np.empty((self.length + 1, self.num_paths))
-        # The stationary law: each path starts with its own phase and size
-        cycle[0], other = rng.normal(0, self.amplitude, (2, self.num_paths))
-        z = rng.standard_normal((self.length, 2, self.num_paths))
-        for k in range(1, self.length + 1):
-            cycle[k], other = (
-                rho * (np.cos(lam) * cycle[k-1] + np.sin(lam) * other) + shock * z[k-1, 0],
-                rho * (-np.sin(lam) * cycle[k-1] + np.cos(lam) * other) + shock * z[k-1, 1],
-            )
-        self.cycle = self.to_pandas(cycle[1:])
-
-        # Take out the cycle's lift on the mean, so E[S_t] = S_0 exp(mu t)
-        k = np.arange(self.length + 1).reshape(-1, 1)
-        lift = self.amplitude**2 * (1 - rho**k * np.cos(lam * k))
-        log_cycle = cycle - cycle[0] - lift
         drift = (self.mu - 0.5 * self.sigma**2) * self.delta
-        log_returns = self._noise(matrix, copula) + drift + np.diff(log_cycle, axis=0)
+        log_returns = self._noise(matrix, copula) + drift + _cycle(self)
 
         return self.to_pandas(self.to_prices(log_returns))
+
+
+# ---------------------------------------------------------------------------
+# Ingredients and combined models
+#
+# A seed has one random stream per ingredient (BaseSynthetic._rng): 0 the white
+# noise, 1 a model's own draws (Heston's shocks, the stable draws, NARMA's
+# inputs), 2 a copula's draws, 3 the cycle, 4 the jumps. Every model draws an
+# ingredient from its own stream, so one seed gives the same ingredient in every
+# model, and no ingredient reuses another's numbers: Bates(seed=1) is
+# Heston(seed=1)'s path with Merton(seed=1)'s jumps.
+# ---------------------------------------------------------------------------
+
+
+def _jumps(m) -> np.ndarray:
+    """
+    Merton's jumps as log steps: a Poisson number per step, each normal in log
+    (n of them sum to a normal with mean n * jump_mu and variance n * var),
+    less the compensator lmbda * (exp(jump_mu + var / 2) - 1) * delta, so that
+    E[exp(step)] = 1 and the jumps leave the mean price unchanged.
+    """
+    rng = m._rng(4)
+    count = rng.poisson(m.lmbda * m.delta, size=(m.length, m.num_paths))
+    jump = count * m.jump_mu + np.sqrt(count * m.var) * rng.standard_normal(count.shape)
+    return jump - m.lmbda * (np.exp(m.jump_mu + 0.5 * m.var) - 1) * m.delta
+
+
+def _season(m) -> np.ndarray:
+    """The season's log steps, the same on every path (t from 0, in units of delta)."""
+    t = m.delta * np.arange(m.length + 1).reshape(-1, 1)
+    return np.diff(m.amplitude * np.cos(2 * np.pi * m.omega * (t - m.peak)), axis=0)
+
+
+def _cycle(m) -> np.ndarray:
+    """
+    Harvey's (1989) cycle as log steps, its lift on the mean taken out, so
+    that E[exp(sum of steps)] = 1. Sets `m.cycle`, the cycle behind each row.
+    """
+    rng = m._rng(3)
+    lam = 2 * np.pi * m.delta / m.period
+    rho = 0.5 ** (m.delta / m.halflife)
+    shock = m.amplitude * np.sqrt(1 - rho**2)
+    cycle = np.empty((m.length + 1, m.num_paths))
+    # The stationary law: each path starts with its own phase and size
+    cycle[0], other = rng.normal(0, m.amplitude, (2, m.num_paths))
+    z = rng.standard_normal((m.length, 2, m.num_paths))
+    for k in range(1, m.length + 1):
+        cycle[k], other = (
+            rho * (np.cos(lam) * cycle[k-1] + np.sin(lam) * other) + shock * z[k-1, 0],
+            rho * (-np.sin(lam) * cycle[k-1] + np.cos(lam) * other) + shock * z[k-1, 1],
+        )
+    m.cycle = m.to_pandas(cycle[1:])
+
+    # E[exp(c_t - c_0)] = exp(amplitude^2 (1 - rho^k cos(lambda k))): take it out
+    k = np.arange(m.length + 1).reshape(-1, 1)
+    lift = m.amplitude**2 * (1 - rho**k * np.cos(lam * k))
+    return np.diff(cycle - lift, axis=0)
+
+
+def _on_top(m, prices, steps) -> pd.Series | pd.DataFrame:
+    """A price model's output times exp(the summed log steps of an ingredient)."""
+    return m.to_pandas(prices.to_numpy().reshape(m.length, m.num_paths) * np.exp(np.cumsum(steps, axis=0)))
+
+
+class _Jumps:
+    """Merton's jumps on a price model: `lmbda`, `jump_mu` and `var`, as in Merton."""
+
+    def __init__(self, *args, lmbda: float = 1.0, jump_mu: float = -0.05, var: float = 0.01, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.lmbda = lmbda
+        self.jump_mu = jump_mu
+        self.var = var
+
+    def transform(self, matrix=None, copula=None):
+        return _on_top(self, super().transform(matrix, copula), _jumps(self))
+
+
+class _Season:
+    """A fixed season on a price model: `amplitude`, `omega` and `peak`, as in Seasonal."""
+
+    def __init__(self, *args, amplitude: float = 0.1, omega: float = 1.0, peak: float = 0.0, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.amplitude = amplitude
+        self.omega = omega
+        self.peak = peak
+
+    def transform(self, matrix=None, copula=None):
+        return _on_top(self, super().transform(matrix, copula), _season(self))
+
+
+class _Cycle:
+    """A random cycle on a price model: `amplitude`, `period` and `halflife`, as in Cyclical."""
+
+    def __init__(self, *args, amplitude: float = 0.15, period: float = 4.0, halflife: float = 3.0, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.amplitude = amplitude
+        self.period = period
+        self.halflife = halflife
+
+    def transform(self, matrix=None, copula=None):
+        return _on_top(self, super().transform(matrix, copula), _cycle(self))
+
+
+class Bates(_Jumps, Heston):
+    """
+    Heston's stochastic volatility with Merton's jumps (Bates, 1996).
+
+    Takes Heston's parameters, and Merton's `lmbda`, `jump_mu` and `var` as
+    keywords. The jumps are compensated, so E[S_T] = start_value exp(rf T).
+    `variance` is Heston's; `matrix` and `copula` tie the price shocks across
+    paths, and the jumps stay independent.
+
+    Example
+    -------
+    >>> model = Bates(length=504, num_paths=5, lmbda=4, jump_mu=-0.06, var=0.03**2, seed=1)
+    >>> prices = model.transform()
+    """
+
+
+class SeasonalHeston(_Season, Heston):
+    """
+    Heston's stochastic volatility around Seasonal's fixed season.
+
+    Takes Heston's parameters, and Seasonal's `amplitude`, `omega` and `peak`
+    as keywords. E[S_t] = start_value exp(rf t) times the seasonal factor.
+    """
+
+
+class CyclicalHeston(_Cycle, Heston):
+    """
+    Heston's stochastic volatility around Cyclical's random cycle.
+
+    Takes Heston's parameters, and Cyclical's `amplitude`, `period` and
+    `halflife` as keywords. E[S_t] = start_value exp(rf t); `cycle` holds the
+    cycle behind each row.
+    """
+
+
+class SeasonalMerton(_Season, Merton):
+    """
+    Merton's jump diffusion around Seasonal's fixed season.
+
+    Takes Merton's parameters, and Seasonal's `amplitude`, `omega` and `peak`
+    as keywords. E[S_t] = 100 exp(mu t) times the seasonal factor.
+    """
+
+
+class CyclicalMerton(_Cycle, Merton):
+    """
+    Merton's jump diffusion around Cyclical's random cycle.
+
+    Takes Merton's parameters, and Cyclical's `amplitude`, `period` and
+    `halflife` as keywords. E[S_t] = 100 exp(mu t); `cycle` holds the cycle
+    behind each row.
+    """

@@ -18,7 +18,12 @@ simulators = [
     sth.AutoRegressive,
     sth.NARMA,
     sth.Seasonal,
-    sth.Cyclical
+    sth.Cyclical,
+    sth.Bates,
+    sth.SeasonalHeston,
+    sth.CyclicalHeston,
+    sth.SeasonalMerton,
+    sth.CyclicalMerton
 ]
 
 FAMILIES = [
@@ -334,6 +339,29 @@ def test_cyclical_own_stream():
     for lag in range(-3, 4):
         for p in range(2):
             assert abs(np.corrcoef(cycle[:, p], np.roll(z[1:, p], lag))[0, 1]) < 0.1
+
+
+@pytest.mark.parametrize("combined, engine, single", [
+    (sth.Bates, sth.Heston, sth.Merton),
+    (sth.SeasonalHeston, sth.Heston, sth.Seasonal),
+    (sth.CyclicalHeston, sth.Heston, sth.Cyclical),
+    (sth.SeasonalMerton, sth.Merton, sth.Seasonal),
+    (sth.CyclicalMerton, sth.Merton, sth.Cyclical),
+])
+def test_combined_models(combined, engine, single):
+    # A combined model is its engine's path times an ingredient, and one seed
+    # gives the same ingredient in every model: Bates / Heston = Merton / GBM,
+    # path by path (all at their default parameters)
+    a = combined(252, 3, seed=1).transform() / engine(252, 3, seed=1).transform()
+    b = single(252, 3, seed=1).transform() / sth.GeometricBrownianMotion(252, 3, seed=1).transform()
+    np.testing.assert_allclose(a.to_numpy(), b.to_numpy(), rtol=1e-12)
+    assert not np.allclose(a.to_numpy(), 1)
+
+
+def test_bates_mean():
+    # Heston with compensated jumps: E[S_T] = S_0 exp(rf T) whatever the jumps
+    m = sth.Bates(252, 4000, lmbda=25, jump_mu=-0.02, var=0.02**2, seed=1)
+    assert within(m.transform().iloc[-1] / m.start_value, np.exp(m.rf))
 
 
 @pytest.mark.parametrize("family, theta", [(pv.families.clayton, 3.0), (pv.families.gumbel, 2.5)])

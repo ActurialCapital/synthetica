@@ -7,7 +7,7 @@
 | **CI/CD** | [![!codecov](https://img.shields.io/codecov/c/github/ActurialCapital/synthetica?label=codecov&logo=codecov)](https://codecov.io/gh/ActurialCapital/synthetica) |
 | **Downloads** | ![PyPI - Downloads](https://img.shields.io/pypi/dw/python-synthetica) ![PyPI - Downloads](https://img.shields.io/pypi/dm/python-synthetica) [![Downloads](https://static.pepy.tech/personalized-badge/python-synthetica?period=total&units=international_system&left_color=grey&right_color=blue&left_text=cumulative%20(pypi))](https://pepy.tech/project/python-synthetica) |
 
-**synthetica** generates synthetic time series: prices, rates and signals from ten stochastic
+**synthetica** generates synthetic time series: prices, rates and signals from fifteen stochastic
 models, with seeds that reproduce exactly and dependence across paths from a correlation matrix or
 any vine copula. Use it to test trading and forecasting code on data whose true properties you know.
 
@@ -65,8 +65,9 @@ flowchart TD
     seed(["seed"])
     seed --> s0["stream 0: white noise<br/>cached in model.white_noise"]
     seed --> s2["stream 2: copula draws"]
-    seed --> s1["stream 1: the model's own draws<br/>jumps, variance shocks,<br/>stable draws, inputs"]
-    seed --> s3["stream 3: Cyclical's cycle"]
+    seed --> s1["stream 1: the model's own draws<br/>variance shocks,<br/>stable draws, inputs"]
+    seed --> s3["stream 3: the cycle"]
+    seed --> s4["stream 4: the jumps"]
     s0 -- "default" --> ind["independent shocks"]
     s0 -- "matrix=" --> chol["Cholesky factor:<br/>Gaussian dependence"]
     s2 -- "copula=" --> cop["any copula: its sample(n, seeds),<br/>then the inverse normal CDF"]
@@ -75,19 +76,21 @@ flowchart TD
     cop --> step
     s1 --> step
     s3 --> step
+    s4 --> step
     step --> out["prices from 100, or levels"]
     out --> pdx["pandas Series or DataFrame<br/>indexed by dates"]
 ```
 
-Every random number comes from `seed`, split into four independent numpy streams, so the draws of
+Every random number comes from `seed`, split into five independent numpy streams, so the draws of
 one stream never shift another's. Stream 0 is the white noise, normal with mean `mean` and standard
 deviation `sigma * sqrt(delta)`, drawn once and cached in `model.white_noise`; stream 1 holds each
-model's own draws (Merton's jumps, Heston's shocks, the stable draws, NARMA's inputs); stream 2
-feeds a copula; stream 3 drives Cyclical's cycle. Across paths the noise is independent by default;
-`matrix` mixes it with its Cholesky factor (around `mean`, so each path keeps its mean and scale),
-and `copula` replaces it with the copula's draws, mapped through the inverse normal CDF to the same
-mean and scale. Each model then runs its own step on that noise: `GeometricBrownianMotion`,
-`Merton`, `LevyStable` and `Heston` return prices that start from 100, the others return levels.
+model's own draws (Heston's shocks, the stable draws, NARMA's inputs); stream 2 feeds a copula;
+stream 3 drives the cycle and stream 4 the jumps, in every model that has them. Across paths the
+noise is independent by default; `matrix` mixes it with its Cholesky factor (around `mean`, so each
+path keeps its mean and scale), and `copula` replaces it with the copula's draws, mapped through the
+inverse normal CDF to the same mean and scale. Each model then runs its own step on that noise: the
+price models return prices that start from 100 (from `start_value` for `Heston` and the models built
+on it), and `MeanReverting`, `CIR`, `AutoRegressive` and `NARMA` return levels.
 `Heston`, `LevyStable` and `NARMA` draw their shocks, and their copula draws, from stream 1 and
 apply `matrix` or `copula` in their own way, which their sections describe.
 
@@ -101,6 +104,11 @@ apply `matrix` or `copula` in their own way, which their sections describe.
 | [`LevyStable`](#levy) | prices with heavy-tailed, α-stable returns | prices from 100 | `alpha`, `beta`, `sigma` |
 | [`Seasonal`](#seasonal) | prices around a fixed season, the same every year | prices from 100 | `mu`, `sigma`, `amplitude`, `omega`, `peak` |
 | [`Cyclical`](#cyclical) | prices around random cycles of variable length | prices from 100, and `cycle` | `mu`, `sigma`, `amplitude`, `period`, `halflife` |
+| [`Bates`](#bates) | Heston's random volatility with Merton's jumps | prices from `start_value`, and `variance` | Heston's, and `lmbda`, `jump_mu`, `var` |
+| [`SeasonalHeston`](#seasonal-heston) | Heston's random volatility around a fixed season | prices from `start_value`, and `variance` | Heston's, and `amplitude`, `omega`, `peak` |
+| [`CyclicalHeston`](#cyclical-heston) | Heston's random volatility around random cycles | prices from `start_value`, `variance` and `cycle` | Heston's, and `amplitude`, `period`, `halflife` |
+| [`SeasonalMerton`](#seasonal-merton) | Merton's jumps around a fixed season | prices from 100 | Merton's, and `amplitude`, `omega`, `peak` |
+| [`CyclicalMerton`](#cyclical-merton) | Merton's jumps around random cycles | prices from 100, and `cycle` | Merton's, and `amplitude`, `period`, `halflife` |
 | [`MeanReverting`](#ou) | a level pulled back to μ (Ornstein–Uhlenbeck) | levels | `mu`, `kappa`, `sigma` |
 | [`CIR`](#cir) | a rate pulled back to μ that never goes below zero | rates ≥ 0 | `mu`, `kappa`, `sigma` |
 | [`AutoRegressive`](#ar) | an autoregressive signal of any order | levels | `ar` |
@@ -272,12 +280,12 @@ gbm = sth.GeometricBrownianMotion(**kw).transform()  # same seed: the same diffu
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/static/merton-dark.svg">
-  <img alt="One Merton price path over three years with its eight jump days marked as orange dots, next to a GBM path with the same shocks and no jumps" src="docs/static/merton-light.svg" width="100%">
+  <img alt="One Merton price path over three years with its twelve jump days marked as orange dots, next to a GBM path with the same shocks and no jumps" src="docs/static/merton-light.svg" width="100%">
 </picture>
 
-The orange dots are the path's eight jumps; between them it gains on the GBM with the same shocks,
-because its drift carries $-\lambda\bar{k} \approx$ +23% a year to pay for the twelve jumps it
-expects in three years.
+The orange dots are the path's twelve jumps, as many as it expects in three years; between them it
+gains on the GBM with the same shocks, because its drift carries $-\lambda\bar{k} \approx$ +23% a year
+to pay for them.
 **Tested:** `test_merton_moments` checks, with λ = 25 jumps a year, that $E[S_T] = S_0e^{\mu T}$ and
 that the per-step variance is $\sigma^2\Delta + \lambda\Delta(\mu_J^2 + v_J)$, and `test_merton`
 checks that the log returns have moves beyond 3 standard deviations.
@@ -447,6 +455,223 @@ Three paths over 12 years: their cycles last about four years, each with its own
 and the prices carry them on top of the trend.
 **Tested:** on 2,000 paths, the cycle's standard deviation is `amplitude`, its autocorrelation is
 $\rho^k\cos(\lambda k)$ at a quarter, one and two years, and the mean price is $S_0e^{\mu t}$.
+
+<a name="bates"></a>
+
+### Bates stochastic volatility with jumps · `Bates`
+
+Heston's prices with Merton's jumps ([Bates, 1996](https://doi.org/10.1093/rfs/9.1.69)): volatility
+that clusters and sudden gaps, the two features equity returns show together. Use it to test a
+strategy against calm and volatile stretches and crashes at once.
+
+```math
+\begin{aligned}
+\frac{dS_t}{S_{t^-}} &= (r - \lambda\bar{k})\,dt + \sqrt{v_t}\,dW^S_t + d\Big(\sum_{j=1}^{N_t}(Y_j - 1)\Big) \\
+dv_t &= \kappa\,(\theta - v_t)\,dt + \nu\sqrt{v_t}\,dW^v_t, \qquad dW^S_t\,dW^v_t = \rho\,dt
+\end{aligned}
+```
+
+What the code does each step: Heston's step, plus Merton's compensated jump (Δ = `delta`):
+
+```math
+\log S_k = \log S_{k-1} + \big(r - \tfrac{1}{2}v^+\big)\Delta + \sqrt{v^+\Delta}\,Z^S_k + J_k - \lambda\bar{k}\Delta
+```
+
+with $v^+$ and $Z^S_k$ as in [Heston](#heston) and $J_k$, $\bar{k}$ as in [Merton](#merton). The jumps
+are compensated, so $E[S_T] = S_0e^{rT}$ whatever the jump parameters.
+
+It takes Heston's parameters (`rf`, `kappa`, `theta`, `nu`, `rho`, `vol0`, `start_value`, by position or
+keyword) and Merton's jumps as keywords:
+
+| Parameter | Meaning | Default |
+|---|---|---|
+| `lmbda` | $\lambda$, expected number of jumps per year | `1.0` |
+| `jump_mu` | $\mu_J$, mean jump size, in log | `-0.05` |
+| `var` | $v_J$, variance of the jump size, in log | `0.01` |
+
+`variance` holds Heston's variance behind each step. `matrix` and `copula` tie the price shocks
+across paths, as in Heston; the jumps stay independent. With one seed, `Bates` is `Heston`'s path
+with `Merton`'s jumps.
+
+```python
+import synthetica as sth
+
+kw = dict(length=756, rho=-0.7, seed=2)
+bates = sth.Bates(lmbda=4, jump_mu=-0.06, var=0.03**2, **kw).transform()
+heston = sth.Heston(**kw).transform()  # same seed: the same path without the jumps
+```
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/static/bates-dark.svg">
+  <img alt="Two stacked panels over three years: a Bates price path with its ten jumps marked as orange dots next to the Heston path with the same seed, and below the variance both share, which swings from zero to four times its long-run level" src="docs/static/bates-light.svg" width="100%">
+</picture>
+
+The dots are the path's ten jumps; the Heston path with the same seed has none, and both share the
+variance below, which swings from zero to four times θ. Between jumps the Bates path climbs faster,
+since its drift pays for the jumps, and it ends above the Heston path (79 against 72).
+**Tested:** `test_bates_mean` checks, with 25 jumps a year, that $E[S_T] = S_0e^{rT}$, and
+`test_combined_models` that `Bates / Heston` equals `Merton / GeometricBrownianMotion` path by path
+with one seed.
+
+<a name="seasonal-heston"></a>
+
+### Seasonal Heston · `SeasonalHeston`
+
+Heston's random volatility around Seasonal's fixed season: the same high and low season every year,
+with volatility that comes in bursts. Use it for seasonal markets whose volatility clusters, such
+as energy.
+
+```math
+\log S_k = \log H_k + A\big(\cos(2\pi\omega(t_k - \text{peak})) - \cos(2\pi\omega\,\text{peak})\big)
+```
+
+with $H_k$ Heston's price for the same seed and the season as in [Seasonal](#seasonal). The season
+is not random, so $E[S_t] = S_0e^{rt}$ times the seasonal factor.
+
+It takes Heston's parameters, by position or keyword, and Seasonal's as keywords:
+
+| Parameter | Meaning | Default |
+|---|---|---|
+| `amplitude` | $A$, the seasonal swing of the log price | `0.1` |
+| `omega` | $\omega$, seasonal cycles per year | `1.0` |
+| `peak` | when in the cycle the season is highest, in years from the start | `0.0` |
+
+`variance` holds Heston's variance; `matrix` and `copula` act as in Heston.
+
+```python
+import synthetica as sth
+
+model = sth.SeasonalHeston(756, 400, rho=-0.7, amplitude=0.15, peak=0.25, seed=3)
+prices = model.transform()
+variance = model.variance
+```
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/static/seasonal-heston-dark.svg">
+  <img alt="Two stacked panels over three years: a band of 400 seasonal Heston paths with the exact mean peaking every year around the dashed Heston trend and one highlighted path, and below that path's variance, low for a year and a half and then in bursts up to 0.21" src="docs/static/seasonal-heston-light.svg" width="100%">
+</picture>
+
+The exact mean (orange) peaks every year around Heston's trend $S_0e^{rt}$ (dashed), and the band
+holds the middle 90% of 400 paths. Below, the highlighted path's variance stays low for a year and
+a half, then comes in bursts up to 0.21, five times θ.
+**Tested:** `test_combined_models` checks that `SeasonalHeston / Heston` equals
+`Seasonal / GeometricBrownianMotion` path by path with one seed.
+
+<a name="cyclical-heston"></a>
+
+### Cyclical Heston · `CyclicalHeston`
+
+Heston's random volatility around Cyclical's random cycle: booms and busts of about `period` years,
+each path with its own timing and size, and volatility that clusters. Use it to test a strategy
+across business cycles whose calm and volatile stretches do not follow the cycle.
+
+```math
+\log S_k = \log H_k + c_k - c_0 - A^2\big(1 - \varrho^{k}\cos(\lambda k)\big)
+```
+
+with $H_k$ Heston's price for the same seed and $c_k$ the cycle as in [Cyclical](#cyclical), whose
+damping is written $\varrho = 2^{-\Delta/\text{halflife}}$ here to keep $\rho$ for Heston. The cycle's
+lift is taken out, so $E[S_t] = S_0e^{rt}$.
+
+It takes Heston's parameters, by position or keyword, and Cyclical's as keywords:
+
+| Parameter | Meaning | Default |
+|---|---|---|
+| `amplitude` | $A$, the cycle's typical size in log price | `0.15` |
+| `period` | the typical length of one cycle, in years | `4.0` |
+| `halflife` | how long a cycle keeps its shape, in years | `3.0` |
+
+`variance` holds Heston's variance and `cycle` the cycle behind each row. `matrix` and `copula` tie
+the price shocks across paths; the cycles stay independent.
+
+```python
+import synthetica as sth
+
+model = sth.CyclicalHeston(12 * 252, 3, rho=-0.7, amplitude=0.2, period=4.0, halflife=4.0, seed=8)
+prices = model.transform()
+cycle, variance = model.cycle, model.variance
+```
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/static/cyclical-heston-dark.svg">
+  <img alt="Three stacked panels over twelve years: three cyclical Heston price paths, their cycles of about four years, and each path's own variance, which comes in bursts" src="docs/static/cyclical-heston-light.svg" width="100%">
+</picture>
+
+Three paths over 12 years: their cycles (middle) last about four years, and each has its own
+variance (bottom), in bursts up to 0.2–0.28, so the paths end far apart, from 75 to 384.
+**Tested:** `test_combined_models` checks that `CyclicalHeston / Heston` equals
+`Cyclical / GeometricBrownianMotion` path by path with one seed (the same cycle).
+
+<a name="seasonal-merton"></a>
+
+### Seasonal Merton · `SeasonalMerton`
+
+Merton's jumps around Seasonal's fixed season: a seasonal price that can gap. Use it to test a
+seasonal strategy against sudden moves, such as a stop that cannot fill at its level.
+
+```math
+\log S_k = \log M_k + A\big(\cos(2\pi\omega(t_k - \text{peak})) - \cos(2\pi\omega\,\text{peak})\big)
+```
+
+with $M_k$ Merton's price for the same seed. The jumps are compensated and the season is not
+random, so $E[S_t] = 100\,e^{\mu t}$ times the seasonal factor.
+
+It takes Merton's parameters (`mu`, `sigma`, `lmbda`, `jump_mu`, `var`, by position or keyword) and
+Seasonal's `amplitude`, `omega` and `peak` as keywords, with Seasonal's defaults.
+
+```python
+import synthetica as sth
+
+model = sth.SeasonalMerton(756, 400, mu=0.05, sigma=0.15, lmbda=4, jump_mu=-0.06, var=0.03**2,
+                           amplitude=0.15, peak=0.25, seed=3)
+prices = model.transform()
+```
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/static/seasonal-merton-dark.svg">
+  <img alt="A band of 400 seasonal Merton price paths over three years with the exact mean peaking every year around the dashed Merton trend, and one highlighted path that drops at each of its five jumps, marked as orange dots" src="docs/static/seasonal-merton-light.svg" width="100%">
+</picture>
+
+The exact mean (orange) keeps the season around Merton's trend $100\,e^{\mu t}$ (dashed); the
+highlighted path drops at each of its five jumps (dots) and climbs a little faster between them.
+**Tested:** `test_combined_models` checks that `SeasonalMerton / Merton` equals
+`Seasonal / GeometricBrownianMotion` path by path with one seed.
+
+<a name="cyclical-merton"></a>
+
+### Cyclical Merton · `CyclicalMerton`
+
+Merton's jumps around Cyclical's random cycle: business cycles with crashes. Use it to test a
+strategy across cycles of variable length when single days can gap.
+
+```math
+\log S_k = \log M_k + c_k - c_0 - A^2\big(1 - \varrho^{k}\cos(\lambda k)\big)
+```
+
+with $M_k$ Merton's price for the same seed and $c_k$ the cycle as in [Cyclical](#cyclical). The
+jumps are compensated and the cycle's lift is taken out, so $E[S_t] = 100\,e^{\mu t}$.
+
+It takes Merton's parameters, by position or keyword, and Cyclical's `amplitude`, `period` and
+`halflife` as keywords, with Cyclical's defaults. `cycle` holds the cycle behind each row; `matrix`
+and `copula` tie the diffusion shocks across paths, and the jumps and cycles stay independent.
+
+```python
+import synthetica as sth
+
+model = sth.CyclicalMerton(12 * 252, 3, mu=0.05, sigma=0.12, lmbda=1, jump_mu=-0.1, var=0.03**2,
+                           amplitude=0.2, period=4.0, halflife=4.0, seed=8)
+prices, cycle = model.transform(), model.cycle
+```
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/static/cyclical-merton-dark.svg">
+  <img alt="Two stacked panels over twelve years: three cyclical Merton price paths with their jumps marked as dots, about one a year each, and below their cycles of about four years" src="docs/static/cyclical-merton-light.svg" width="100%">
+</picture>
+
+Each path has its own cycle (below) and about one jump a year (11, 11 and 10 in 12 years, dots),
+each about −10%.
+**Tested:** `test_combined_models` checks that `CyclicalMerton / Merton` equals
+`Cyclical / GeometricBrownianMotion` path by path with one seed.
 
 <a name="ou"></a>
 
@@ -816,13 +1041,14 @@ into an infinite shock, and the price into 0 or infinity.
   and synthetica does not change your own `np.random` draws.
 - `seed=None` draws fresh numbers, so each new model differs. One model caches its white noise in
   `model.white_noise`, so calling `transform()` on it again repeats that noise, while its stream 1
-  to 3 draws (jumps, copula draws, cycles, ...) are new on each call. Setting `seed`, `mean`, `delta` or
+  to 4 draws (copula draws, cycles, jumps, ...) are new on each call. Setting `seed`, `mean`, `delta` or
   `sigma` on the model clears the cache.
 - The dates are not seeded: an integer `length` gives that many dates at `freq` (daily by default),
   ending today. Pass a `pd.DatetimeIndex` as `length` to fix them as well.
 - Two models built with the same seed share the same noise. `GeometricBrownianMotion(seed=1)` and
   `MeanReverting(seed=1)` get the same white noise, so their shocks are perfectly correlated. Give
-  legs that should be independent different seeds, or simulate them as paths of one model.
+  legs that should be independent different seeds, or simulate them as paths of one model. The same
+  goes for jumps and cycles: `Bates(seed=1)` has `Merton(seed=1)`'s jumps.
 
 ## Testing
 
@@ -844,6 +1070,7 @@ The dev dependencies (pytest, statsmodels, pyvinecopulib) come with `uv sync`.
 | `NARMA` | Inputs are wired right (autocorrelation 3/7 at lag n − 1, 0 at lag n); a matrix ties the inputs, not the outputs; paths stay finite with `'redraw'` (also with a matrix or a copula) and inside (−1, 1) with `'tanh'`. |
 | `Seasonal` | The mean price matches S₀e^(μt) times the seasonal factor at five dates through the cycle. |
 | `Cyclical` | The cycle has standard deviation `amplitude` and autocorrelation ρᵏcos(λk); E[S_t] = S₀e^(μt); its cycle shares no random numbers with the other models (lead-lag check against Heston). |
+| Combined models | Each is its engine's path times its ingredient: `Bates / Heston = Merton / GBM` path by path with one seed, and likewise for the other four; `Bates` keeps E[S_T] = S₀e^(r_f T) with 25 jumps a year. |
 | Seeds (every model) | Same seed, same output; another seed, another output; numpy's global generator untouched; right type and shape for many sizes. |
 | Copula recovery | A Clayton (θ = 3) or Gumbel (θ = 2.5) copula fitted back from GBM returns: same family, θ within 8%. |
 | Copula, own innovations | `Heston`, `LevyStable` and `NARMA` outputs carry the copula's Kendall's τ. |

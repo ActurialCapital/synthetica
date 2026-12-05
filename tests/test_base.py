@@ -185,10 +185,14 @@ def test_create_corr_returns_non_positive_definite():
         f"Expected shape {(length, num_paths)}, but got {res.shape}"
 
 
-def test_red_noise():
-    model = Model(length, num_paths, mean, delta, sigma, seed=123)
-    with pytest.raises(AttributeError):
-        model.red_noise
+def test_noise_matrix_keeps_mean_and_scale():
+    # Cholesky mixes the zero-mean part only: each path keeps mean and std,
+    # and gets `matrix` as its correlation
+    noise = Model(length, num_paths, mean, delta, sigma, seed=1)._noise(matrix)
+    se = np.sqrt(delta) * sigma / np.sqrt(length)
+    assert np.allclose(noise.mean(axis=0), mean, atol=5 * se)
+    assert np.allclose(noise.std(axis=0), np.sqrt(delta) * sigma, rtol=0.05)
+    assert np.allclose(np.corrcoef(noise.T), matrix, atol=0.05)
 
 
 def test_white_noise():

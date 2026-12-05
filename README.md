@@ -1,7 +1,4 @@
-<a name="readme-top"></a>
-
-<!-- PROJECT LOGO -->
-<p align="center"><img src="https://github.com/ActurialCapital/synthetica/blob/main/docs/static/logo.png" alt="logo" width="90%" height="90%"></p>
+<p align="center"><img src="https://github.com/ActurialCapital/synthetica/blob/main/docs/static/logo.png" alt="synthetica" width="90%"></p>
 
 | Overview | |
 |---|---|
@@ -10,185 +7,896 @@
 | **CI/CD** | [![!codecov](https://img.shields.io/codecov/c/github/ActurialCapital/synthetica?label=codecov&logo=codecov)](https://codecov.io/gh/ActurialCapital/synthetica) |
 | **Downloads** | ![PyPI - Downloads](https://img.shields.io/pypi/dw/python-synthetica) ![PyPI - Downloads](https://img.shields.io/pypi/dm/python-synthetica) [![Downloads](https://static.pepy.tech/personalized-badge/python-synthetica?period=total&units=international_system&left_color=grey&right_color=blue&left_text=cumulative%20(pypi))](https://pepy.tech/project/python-synthetica) |
 
+**synthetica** generates synthetic time series: prices, rates and signals from ten stochastic
+models, with seeds that reproduce exactly and dependence across paths from a correlation matrix or
+any vine copula. Use it to test trading and forecasting code on data whose true properties you know.
 
-<!-- TABLE OF CONTENTS -->
-<details>
-  <summary>Table of Contents</summary>
-  <ol>
-    <li>
-      <a href="#about-the-project">About The Project</a>
-        <ul>
-            <li><a href="#introduction">Introduction</a></li>
-        </ul>
-        <ul>
-            <li><a href="#built-with">Built With</a></li>
-        </ul>
-    </li>
-    <li><a href="#installation">Installation</a></li>
-    <li><a href="#getting-started">Getting Started</a></li>
-    <li><a href="#notes">Notes</a></li>
-    <li><a href="#contributing">Contributing</a></li>
-    <li><a href="#license">License</a></li>
-  </ol>
-</details>
+Each model takes an exact step where the maths allows it (GBM, Merton, Seasonal, Ornstein–Uhlenbeck) and a
+published low-bias scheme where it does not (Heston, CIR), and each has a property test that checks
+it against its closed form.
 
+**Contents:** [Installation](#installation) · [Quick start](#quick-start) ·
+[How it works](#how-it-works) · [Models](#models) · [Dependence across paths](#dependence-across-paths) ·
+[Reproducibility](#reproducibility) · [Testing](#testing) · [What's new in 0.2.0](#whats-new-in-020) ·
+[Contributing](#contributing) · [License](#license)
 
-
-<!-- ABOUT THE PROJECT -->
-## About The Project
-
-### Introduction
-
-`Synthetica` is a versatile and robust tool for generating synthetic time series data. Whether you are engaged in financial modeling, IoT data simulation, or any project requiring realistic time series data to create correlated or uncorrelated signals, `Synthetica` provides high-quality, customizable generated datasets. Leveraging advanced statistical techniques and machine learning algorithms, `Synthetica` produces synthetic data that closely replicates the characteristics and patterns of real-world data.
-
-The project latest version incorporates a wide array of models, offering an extensive toolkit for generating synthetic time series data. This version includes features like:
-
-* `GeometricBrownianMotion`
-* `AutoRegressive`
-* `NARMA`
-* `Heston`
-* `CIR`
-* `LevyStable`
-* `MeanReverting`
-* `Merton`
-* `Poisson`
-* `Seasonal`
-
-However, the `SyntheticaAdvenced` version elevates the capabilities further, integrating more sophisticated deep learning data-driven algorithms, such as `TimeGAN`.
-
-<p align="right">(<a href="#readme-top">back to top</a>)</p>
-
-### Built With
-
-* `numpy = "^1.26.4"`
-* `pandas = "^2.2.2"`
-* `scipy = "^1.13.1"`
-
-<p align="right">(<a href="#readme-top">back to top</a>)</p>
-
-<!-- GETTING STARTED -->
 ## Installation
 
 ```sh
-$ pip install python-synthetica
+pip install python-synthetica
 ```
 
-<p align="right">(<a href="#readme-top">back to top</a>)</p>
+PyPI still serves 0.1.4. For 0.2.0, install from the tag:
 
-<!-- USAGE EXAMPLES -->
-## Getting Started
+```sh
+uv add "python-synthetica @ git+https://github.com/ActurialCapital/synthetica@0.2.0"
+```
 
-Once you have cloned the repository, you can start using `Synthetica` to generate synthetic time series data. Here are some initial steps to help you kickstart your exploration:
+Python 3.11 or later, with numpy ≥ 1.26.4, pandas ≥ 2.2.2 and scipy ≥ 1.13.1. Copulas take any
+copula object; [pyvinecopulib](https://github.com/vinecopulib/pyvinecopulib)'s work as they are
+(`pip install pyvinecopulib`).
+
+## Quick start
 
 ```python
->>> import synthetica as sth
+import synthetica as sth
+
+model = sth.GeometricBrownianMotion(length=252, num_paths=5, seed=42)
+prices = model.transform()
+prices.plot()
 ```
 
-In this example, we are using the following parameters for illustration purposes:
+`transform()` returns a pandas DataFrame with one row per step and one column per path
+(`path_1` … `path_5`), indexed by daily dates that end today. With one path it returns a Series.
+Pass a `pd.DatetimeIndex` as `length` to choose the dates yourself. Every model works the same
+way: build it with its parameters and a `seed`, then call `transform()`.
 
-* `length=252`: The length of the time series
-* `num_paths=5`: The number of paths to generate
-* `seed=123`: Reseed the `numpy` singleton `RandomState` instance for reproduction
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/static/quickstart-dark.svg">
+  <img alt="Five GBM price paths over one year, all starting at 100; path_2 ends near 118, path_5 near 97" src="docs/static/quickstart-light.svg" width="100%">
+</picture>
 
-**Initialize the model**: Using the `GeometricBrownianMotion` (GBM) model: This approach initializes the model with a specified path length, number of paths, and a fixed random seed:
+Five paths at the defaults (drift μ = 5.8% and volatility σ = 12.5% a year), each starting from 100.
+
+## How it works
+
+```mermaid
+flowchart TD
+    seed(["seed"])
+    seed --> s0["stream 0: white noise<br/>cached in model.white_noise"]
+    seed --> s2["stream 2: copula draws"]
+    seed --> s1["stream 1: the model's own draws<br/>jumps, variance shocks,<br/>stable draws, inputs"]
+    s0 -- "default" --> ind["independent shocks"]
+    s0 -- "matrix=" --> chol["Cholesky factor:<br/>Gaussian dependence"]
+    s2 -- "copula=" --> cop["any copula: its sample(n, seeds),<br/>then the inverse normal CDF"]
+    ind --> step["the model's step"]
+    chol --> step
+    cop --> step
+    s1 --> step
+    step --> out["prices from 100, or levels"]
+    out --> pdx["pandas Series or DataFrame<br/>indexed by dates"]
+```
+
+Every random number comes from `seed`, split into three independent numpy streams, so the draws of
+one stream never shift another's. Stream 0 is the white noise, normal with mean `mean` and standard
+deviation `sigma * sqrt(delta)`, drawn once and cached in `model.white_noise`; stream 1 holds each
+model's own draws (Merton's jumps, Heston's shocks, the stable draws, NARMA's inputs, Cyclical's
+cycles); stream 2 feeds a copula. Across paths the noise is independent by default;
+`matrix` mixes it with its Cholesky factor (around `mean`, so each path keeps its mean and scale),
+and `copula` replaces it with the copula's draws, mapped through the inverse normal CDF to the same
+mean and scale. Each model then runs its own step on that noise: `GeometricBrownianMotion`,
+`Merton`, `LevyStable` and `Heston` return prices that start from 100, the others return levels.
+`Heston`, `LevyStable` and `NARMA` draw their shocks, and their copula draws, from stream 1 and
+apply `matrix` or `copula` in their own way, which their sections describe.
+
+## Models
+
+| Model | Simulates | Returns | Main parameters |
+|---|---|---|---|
+| [`GeometricBrownianMotion`](#gbm) | prices with a constant drift and volatility | prices from 100 | `mu`, `sigma` |
+| [`Heston`](#heston) | prices whose variance is random and mean-reverting | prices from `start_value`, and `variance` | `rf`, `kappa`, `theta`, `nu`, `rho`, `vol0` |
+| [`Merton`](#merton) | prices with random jumps | prices from 100 | `mu`, `sigma`, `lmbda`, `jump_mu`, `var` |
+| [`LevyStable`](#levy) | prices with heavy-tailed, α-stable returns | prices from 100 | `alpha`, `beta`, `sigma` |
+| [`Seasonal`](#seasonal) | prices around a fixed season, the same every year | prices from 100 | `mu`, `sigma`, `amplitude`, `omega`, `peak` |
+| [`Cyclical`](#cyclical) | prices around random cycles of variable length | prices from 100, and `cycle` | `mu`, `sigma`, `amplitude`, `period`, `halflife` |
+| [`MeanReverting`](#ou) | a level pulled back to μ (Ornstein–Uhlenbeck) | levels | `mu`, `kappa`, `sigma` |
+| [`CIR`](#cir) | a rate pulled back to μ that never goes below zero | rates ≥ 0 | `mu`, `kappa`, `sigma` |
+| [`AutoRegressive`](#ar) | an autoregressive signal of any order | levels | `ar` |
+| [`NARMA`](#narma) | a nonlinear benchmark signal driven by random inputs | levels | `n`, `a`, `stabilize` |
+
+Every model takes `length` (a number of steps or a `pd.DatetimeIndex`), `num_paths` and `seed`, and
+`transform(matrix=None, copula=None)` returns a DataFrame with one column per path, or a Series for
+one path. The first row is one step after the start.
+
+<a name="gbm"></a>
+
+### Geometric Brownian motion · `GeometricBrownianMotion`
+
+Prices whose log returns are independent and normal, with a constant drift and volatility: the
+Black-Scholes model. It has no fat tails, no volatility clustering and no jumps, which makes it the
+baseline to test a strategy against and the base the other price models build on.
+
+```math
+dS_t = \mu S_t\,dt + \sigma S_t\,dW_t
+```
+
+What the code does each step (exact for any step size, Δ = `delta`):
+
+```math
+S_k = S_{k-1}\exp\!\Big(\text{mean} + \big(\mu - \tfrac{1}{2}\sigma^2\big)\Delta + \sigma\sqrt{\Delta}\,Z_k\Big),\qquad Z_k \sim N(0, 1),\quad S_0 = 100
+```
+
+| Parameter | Meaning | Default |
+|---|---|---|
+| `mu` | drift, per year: $E[S_t] = S_0e^{\mu t}$ | `0.058` |
+| `sigma` | volatility of the log returns, per year | `0.125` |
+| `delta` | step length, in years (1/252 is one trading day) | `1/252` |
+| `mean` | constant added to every log return; keep 0 for a pure GBM | `0` |
 
 ```python
->>> model = sth.GeometricBrownianMotion(length=252, num_paths=5, seed=123)
+import synthetica as sth
+
+gbm = sth.GeometricBrownianMotion(length=252, num_paths=400, mu=0.08, sigma=0.2, seed=7)
+prices = gbm.transform()  # 252 x 400 DataFrame; row 0 is one step after S0 = 100
 ```
 
-**Generate random signals**: The transform method then generates the random signals accordingly:
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/static/gbm-dark.svg">
+  <img alt="Fan of 400 GBM price paths over one year: a 5 to 95 percent band, the median, six sample paths and the exact mean line rising at mu" src="docs/static/gbm-light.svg" width="100%">
+</picture>
+
+The band holds the middle 90% of 400 paths; the median grows at μ − σ²/2 and stays below the mean,
+which grows at μ.
+**Tested:** `test_gbm_moments` checks on 4,000 paths that the log returns have mean
+$(\mu - \sigma^2/2)\Delta$ and variance $\sigma^2\Delta$ and that $S_T/S_0$ averages $e^{\mu T}$, and
+`test_gbm` checks that the log returns pass a Shapiro-Wilk normality test.
+
+<a name="heston"></a>
+
+### Heston stochastic volatility · `Heston`
+
+Prices whose variance is itself random: it reverts to a long-run level, and its shocks are
+correlated with the price shocks. This gives volatility clustering and fat-tailed returns, which GBM
+lacks. Use it when a strategy's results depend on calm and volatile regimes.
+
+```math
+\begin{aligned}
+dS_t &= r\,S_t\,dt + \sqrt{v_t}\,S_t\,dW^S_t \\
+dv_t &= \kappa\,(\theta - v_t)\,dt + \nu\sqrt{v_t}\,dW^v_t, \qquad dW^S_t\,dW^v_t = \rho\,dt
+\end{aligned}
+```
+
+What the code does each step (Euler with full truncation for the variance, Lord et al. (2010), and a
+log-Euler step for the price, Δ = `delta`):
+
+```math
+\begin{aligned}
+v^+ &= \max(v_{k-1}, 0) \\
+S_k &= S_{k-1}\exp\!\Big(\big(r - \tfrac{1}{2}v^+\big)\Delta + \sqrt{v^+\Delta}\,Z^S_k\Big) \\
+v_k &= v_{k-1} + \kappa\,(\theta - v^+)\,\Delta + \nu\sqrt{v^+\Delta}\,Z^v_k, \qquad \operatorname{corr}(Z^S_k, Z^v_k) = \rho
+\end{aligned}
+```
+
+The variance $v_k$ may go below zero inside the recursion; only its positive part $v^+$ enters the
+drift and the diffusion, so the next step pulls it back up. At the defaults
+$2\kappa\theta = 0.24 < \nu^2 = 0.36$ (the Feller condition fails), so the variance does reach zero,
+and on those steps the return is exactly $r\Delta$ with no shock. After `transform`, the `variance`
+attribute holds the variance behind each step's return, $v^+$, with 0 where it hit zero.
+
+| Parameter | Meaning | Default |
+|---|---|---|
+| `rf` | $r$, the drift of the price, per year: prices are risk-neutral, $E[S_T] = S_0e^{rT}$ | `0.02` |
+| `kappa` | $\kappa$, speed at which the variance reverts to `theta`, per year | `3` |
+| `theta` | $\theta$, long-run variance (a variance: 0.20² is 20% volatility) | `0.20**2` |
+| `nu` | $\nu$, volatility of the variance | `0.6` |
+| `rho` | $\rho$, correlation of the price and variance shocks (equity data usually gives ρ < 0) | `0.7` |
+| `vol0` | $v_0$, starting variance (a variance, not a volatility) | `0.25**2` |
+| `start_value` | $S_0$, starting price | `100.0` |
+| `delta` | step length, in years | `1/252` |
+| `mean`, `sigma` | accepted for a common signature, not used by this model | `0`, `0.125` |
+
+`transform(matrix=...)` correlates both the price and the variance shocks across paths.
+`transform(copula=...)` drives only the price shocks $Z^S$ across paths; each variance shock keeps
+its correlation ρ with its own price shock. The returns are $\sqrt{v^+\Delta}\,Z^S$ plus drift, so
+their own dependence is weaker than the copula's (Kendall's τ about 0.08 lower at the defaults).
+`(return - (rf - variance / 2) * delta) / sqrt(variance * delta)` gives the shocks back, which carry
+the copula exactly; skip the steps where `variance` is 0.
 
 ```python
->>> model.transform() # Generate random signals
+import synthetica as sth
+
+h = sth.Heston(length=504, num_paths=5, seed=4)  # default parameters
+prices = h.transform()
+variance = h.variance  # the variance behind each step's return, 0 where it hit zero
 ```
 
-<p align="center"><img src="https://github.com/ActurialCapital/synthetica/blob/main/docs/static/gbm_random_transform.png" alt="chart-1" width="75%" height="75%"></p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/static/heston-dark.svg">
+  <img alt="Two stacked panels over two years: five Heston price paths with one highlighted, and below their variance, which mean-reverts to the dashed long-run theta and touches zero" src="docs/static/heston-light.svg" width="100%">
+</picture>
 
-**Generate correlated paths**: This process ensures that the resulting features are highly positively correlated, leveraging the Cholesky decomposition method to achieve the desired `matrix` correlation structure:
+The variance reverts to θ = 0.04 but swings from zero to five times θ; near 1.9 years the
+highlighted path's variance sits at zero for eight steps, and its price then moves only by the drift.
+**Tested:** `test_heston_martingale_and_variance` checks, with ν = 1 so the variance hits zero often,
+that $E[S_T] = S_0e^{rT}$ and that the summed squared log returns match
+$\theta T + (v_0 - \theta)(1 - e^{-\kappa T})/\kappa$, and `test_copula_own_innovations` checks that
+the recovered price shocks carry the copula's Kendall's τ.
+
+<a name="merton"></a>
+
+### Merton jump diffusion · `Merton`
+
+GBM plus jumps: at random times the log price jumps by a normally distributed amount. Returns get fat
+tails and gaps that a diffusion cannot produce. Use it to test a strategy against sudden moves, such
+as a stop that cannot fill at its level.
+
+```math
+\begin{aligned}
+\frac{dS_t}{S_{t^-}} &= (\mu - \lambda\bar{k})\,dt + \sigma\,dW_t + d\Big(\sum_{j=1}^{N_t}(Y_j - 1)\Big) \\
+N_t &\sim \text{Poisson}(\lambda t), \qquad \log Y_j \sim N(\mu_J, v_J), \qquad \bar{k} = e^{\mu_J + v_J/2} - 1
+\end{aligned}
+```
+
+What the code does each step (exact on the time grid, Glasserman (2004), §3.5.1, Δ = `delta`):
+
+```math
+\begin{aligned}
+N_k &\sim \text{Poisson}(\lambda\Delta), \qquad J_k = N_k\,\mu_J + \sqrt{N_k\,v_J}\;Z^J_k \\
+S_k &= S_{k-1}\exp\!\Big(\text{mean} + \big(\mu - \tfrac{1}{2}\sigma^2 - \lambda\bar{k}\big)\Delta + \sigma\sqrt{\Delta}\,Z_k + J_k\Big),\qquad S_0 = 100
+\end{aligned}
+```
+
+$N_k$ normal jumps sum to one normal with mean $N_k\mu_J$ and variance $N_kv_J$, so one draw covers
+every jump in the step. The term $-\lambda\bar{k}$ compensates the jumps, so $E[S_T] = S_0e^{\mu T}$
+whatever the jump parameters; with negative jumps, the drift between jumps is above μ.
+
+| Parameter | Meaning | Default |
+|---|---|---|
+| `mu` | drift, per year: $E[S_T] = S_0e^{\mu T}$, jumps included | `0.058` |
+| `sigma` | volatility of the diffusion part, per year | `0.125` |
+| `lmbda` | $\lambda$, expected number of jumps per unit of time (per year when `delta` is 1/252) | `1.0` |
+| `jump_mu` | $\mu_J$, mean jump size, in log | `-0.05` |
+| `var` | $v_J$, variance of the jump size, in log (0.01 is a 10% standard deviation) | `0.01` |
+| `delta` | step length, in years | `1/252` |
+| `mean` | constant added to every log return; keep 0 | `0` |
 
 ```python
->>> model.transform(matrix) # Produces highly positively correlated features
+import synthetica as sth
+
+kw = dict(length=756, mu=0.08, sigma=0.15, seed=1)
+merton = sth.Merton(lmbda=4, jump_mu=-0.06, var=0.03**2, **kw).transform()
+gbm = sth.GeometricBrownianMotion(**kw).transform()  # same seed: the same diffusion shocks
 ```
 
-<p align="center"><img src="https://github.com/ActurialCapital/synthetica/blob/main/docs/static/gbm_corr_transform.png" alt="chart-2"  width="75%" height="75%"></p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/static/merton-dark.svg">
+  <img alt="One Merton price path over three years with its eight jump days marked as orange dots, next to a GBM path with the same shocks and no jumps" src="docs/static/merton-light.svg" width="100%">
+</picture>
+
+The orange dots are the path's eight jumps; between them it gains on the GBM with the same shocks,
+because its drift carries $-\lambda\bar{k} \approx$ +23% a year to pay for the twelve jumps it
+expects in three years.
+**Tested:** `test_merton_moments` checks, with λ = 25 jumps a year, that $E[S_T] = S_0e^{\mu T}$ and
+that the per-step variance is $\sigma^2\Delta + \lambda\Delta(\mu_J^2 + v_J)$, and `test_merton`
+checks that the log returns have moves beyond 3 standard deviations.
+
+<a name="levy"></a>
+
+### Lévy stable · `LevyStable`
+
+Prices whose log returns are α-stable: heavy-tailed, and with infinite variance when α < 2, so a
+single day can move the price by tens of percent. α = 2 is the normal case, and a lower α gives
+fatter tails. Use it to test a strategy against crashes and jumps that a normal model treats as
+impossible.
+
+```math
+S_t = S_0\, e^{L_t}, \qquad L_{t+\Delta} - L_t \sim \mathrm{Stable}\big(\alpha,\ \beta,\ \text{scale } \sigma\,\Delta^{1/\alpha}\big),\ \text{independent of the past}
+```
+
+What the code does each step (exact draws from scipy's `levy_stable` in its S1 parameterization, Δ = `delta`):
+
+```math
+r_k \sim \mathrm{Stable}_{S1}\big(\alpha,\ \beta,\ \text{loc} = \text{mean},\ \text{scale} = \sigma\,\Delta^{1/\alpha}\big), \qquad S_k = 100\,\exp\Big(\sum_{j=1}^{k} r_j\Big)
+```
+
+A step's scale grows as Δ^(1/α), not √Δ, because a stable process is self-similar with index 1/α.
+With α = 2 a step is normal with standard deviation σ√(2Δ), so `sigma` is not GBM's volatility.
+Prices are the exponential of the summed returns, so one extreme draw multiplies the price by
+e^r: with a small α or a large σ, prices can reach extreme values, even 0 or infinity in floating point.
+
+`transform(matrix=...)` and `transform(copula=...)` make the paths dependent by rank reordering
+(Iman–Conover). Each path keeps its own stable draws, put in the order of the ranks of correlated
+normals or of the copula's draws, so every path stays exactly iid stable: with the same seed, a
+path holds the same values with or without dependence, only in a different order. With α < 2 the
+variance is infinite, so a matrix cannot set a linear correlation; it sets a Gaussian copula,
+with Kendall's τ = (2/π) arcsin ρ.
+
+| Parameter | Meaning | Default |
+|---|---|---|
+| `mean` | location of each step's log return, per step (its mean when α > 1) | `0` |
+| `delta` | time step Δ (years) | `1/252` |
+| `sigma` | scale per unit of time; a step has scale σΔ^(1/α) | `0.125` |
+| `alpha` | stability index in (0, 2]: lower means heavier tails, 2 is normal | `1.68` |
+| `beta` | skewness in [−1, 1]; 0 is symmetric | `0.01` |
+
+```python
+import numpy as np
+import synthetica as sth
+
+prices = sth.LevyStable(20_000, alpha=1.7, seed=2).transform()
+returns = np.log(prices).diff()
+```
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/static/levy-dark.svg">
+  <img alt="Share of 20,000 Lévy stable daily log returns larger than x, on a log scale, against a normal with the same interquartile range: the Lévy curve declines slowly as a power law while the normal curve drops below one in a million before x reaches 3.5%" src="docs/static/levy-light.svg" width="100%">
+</picture>
+
+The share of days with a move larger than x falls like a power law for Lévy returns and drops off
+a cliff for a normal with the same interquartile range: beyond 5%, about 1 day in 170 against
+1 in 3 trillion.
+**Tested:** each path's log returns match the stable quantiles for scale σΔ^(1/α) within five
+standard errors, and a correlation matrix ρ gives Kendall's τ = (2/π) arcsin ρ between paths.
+
+<a name="seasonal"></a>
+
+### Seasonal GBM · `Seasonal`
+
+Prices that follow a GBM around a fixed seasonal cycle: the same high and low season every year,
+on every path, like gas prices that peak each winter. The drift and the noise are a GBM's; the
+season moves the price above and below that trend. Use it to test a strategy that must not mistake
+a calendar pattern for a signal, or one that trades the season.
+
+```math
+\log S_t = \log S_0 + \big(\mu - \tfrac{1}{2}\sigma^2\big)t + \sigma W_t + A\big(\cos(2\pi\omega(t - \text{peak})) - \cos(2\pi\omega\,\text{peak})\big)
+```
+
+What the code does each step (exact, Δ = `delta`, $t_k = k\Delta$):
+
+```math
+\log S_k = \log S_{k-1} + \text{mean} + \big(\mu - \tfrac{1}{2}\sigma^2\big)\Delta + \sigma\sqrt{\Delta}\,Z_k + A\big(\cos(2\pi\omega(t_k - \text{peak})) - \cos(2\pi\omega(t_{k-1} - \text{peak}))\big),\qquad S_0 = 100
+```
+
+The season is a known curve, so the step is exact, and the mean is the trend times a seasonal factor:
+$E[S_t] = S_0e^{\mu t}e^{A(\cos(2\pi\omega(t - \text{peak})) - \cos(2\pi\omega\,\text{peak}))}$. The season is measured
+from where the series starts: with `peak = 0` the series starts at its high and the mean stays below
+the trend, while a `peak` a quarter of a cycle in starts it mid-season and the mean swings evenly
+around the trend.
+
+| Parameter | Meaning | Default |
+|---|---|---|
+| `mu` | drift, per year: the trend the season moves around | `0.058` |
+| `sigma` | volatility of the log price, per year | `0.125` |
+| `amplitude` | $A$, the seasonal swing of the log price (0.1 is about ±10%) | `0.1` |
+| `omega` | $\omega$, seasonal cycles per unit of time: 1 is annual, 4 quarterly | `1.0` |
+| `peak` | when in the cycle the season is highest, in units of time from the start | `0.0` |
+| `delta` | step length, in years | `1/252` |
+| `mean` | constant added to every log return; keep 0 | `0` |
+
+```python
+import synthetica as sth
+
+model = sth.Seasonal(756, 400, mu=0.05, sigma=0.15, amplitude=0.15, omega=1.0, peak=0.25, seed=3)
+prices = model.transform()
+```
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/static/seasonal-dark.svg">
+  <img alt="A band of 400 seasonal GBM price paths over three years with the exact mean rising and falling every year around the dashed GBM trend" src="docs/static/seasonal-light.svg" width="100%">
+</picture>
+
+The exact mean (orange) peaks at the same time every year and swings around the GBM trend (dashed);
+the band holds the middle 90% of 400 paths.
+**Tested:** on 20,000 paths, the mean price matches $E[S_t]$ above at five dates through the cycle.
+
+<a name="cyclical"></a>
+
+### Cyclical GBM · `Cyclical`
+
+Prices that follow a GBM around a random cycle: booms and busts that last about `period` years, but
+each cycle differs in length and size, and each path has its own timing, like a business or a credit
+cycle. Unlike `Seasonal`, nothing repeats exactly. Use it to test a strategy across regimes that come
+back without a fixed calendar.
+
+```math
+\log S_t = \log S_0 + \big(\mu - \tfrac{1}{2}\sigma^2\big)t + \sigma W_t + c_t - c_0 - A^2\big(1 - \rho^{k}\cos(\lambda k)\big),\qquad k = t/\Delta
+```
+
+The cycle $c_t$ is Harvey's (1989) stochastic cycle, the one statsmodels' `UnobservedComponents` uses.
+What the code does each step, with $\lambda = 2\pi\Delta/\text{period}$, $\rho = 2^{-\Delta/\text{halflife}}$ and two
+independent shocks $\kappa_k, \kappa^*_k \sim N(0, A^2(1 - \rho^2))$:
+
+```math
+\begin{pmatrix} c_k \\ c^*_k \end{pmatrix} = \rho \begin{pmatrix} \cos\lambda & \sin\lambda \\ -\sin\lambda & \cos\lambda \end{pmatrix} \begin{pmatrix} c_{k-1} \\ c^*_{k-1} \end{pmatrix} + \begin{pmatrix} \kappa_k \\ \kappa^*_k \end{pmatrix}
+```
+
+Each step turns the pair by the angle λ, so a full turn takes `period`, and shrinks it by ρ, so a
+cycle's shape fades over `halflife` while the shocks keep new cycles coming. The cycle starts from its
+long-run law, so each path has its own phase and size; it has standard deviation $A$ and
+autocorrelation $\rho^k\cos(\lambda k)$ at a lag of k steps. The last term of the log price takes out the
+cycle's lift on the mean, so $E[S_t] = S_0e^{\mu t}$ as in a GBM. After `transform`, the `cycle`
+attribute holds $c_k$ behind each row. `matrix` and `copula` tie the GBM shocks across paths; the
+cycles stay independent.
+
+| Parameter | Meaning | Default |
+|---|---|---|
+| `mu` | drift, per year: $E[S_t] = S_0e^{\mu t}$ | `0.058` |
+| `sigma` | volatility of the GBM part, per year | `0.125` |
+| `amplitude` | $A$, the cycle's typical size in log price (its standard deviation) | `0.15` |
+| `period` | the typical length of one cycle, in years | `4.0` |
+| `halflife` | how long a cycle keeps its shape, in years: long gives regular cycles, short irregular ones | `3.0` |
+| `delta` | step length, in years | `1/252` |
+| `mean` | constant added to every log return; keep 0 | `0` |
+
+```python
+import synthetica as sth
+
+model = sth.Cyclical(12 * 252, 3, mu=0.05, sigma=0.12, amplitude=0.2, period=4.0, halflife=4.0, seed=8)
+prices = model.transform()
+cycle = model.cycle  # the cycle behind each row, in log price
+```
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/static/cyclical-dark.svg">
+  <img alt="Three cyclical GBM price paths over twelve years, with their cycles below: each lasts about four years with its own timing and size" src="docs/static/cyclical-light.svg" width="100%">
+</picture>
+
+Three paths over 12 years: their cycles last about four years, each with its own timing and size,
+and the prices carry them on top of the trend.
+**Tested:** on 2,000 paths, the cycle's standard deviation is `amplitude`, its autocorrelation is
+$\rho^k\cos(\lambda k)$ at a quarter, one and two years, and the mean price is $S_0e^{\mu t}$.
+
+<a name="ou"></a>
+
+### Ornstein–Uhlenbeck · `MeanReverting`
+
+A level pulled back to μ at speed κ: the further it strays, the harder the pull. Its values are
+Gaussian and can go negative. Use it for spreads, a basis or any quantity that reverts to a known
+level. It is also available as `sth.OrnsteinUhlenbeck` and `sth.CAR`.
+
+```math
+dX_t = \kappa\,(\mu - X_t)\,dt + \sigma\, dW_t
+```
+
+What the code does each step (exact, Δ = `delta`, $\varepsilon_k \sim N(0, 1)$, $X_0$ = `start_value`):
+
+```math
+X_k = \mu + (X_{k-1} - \mu)\,e^{-\kappa\Delta} + \sigma\sqrt{\frac{-\operatorname{expm1}(-2\kappa\Delta)}{2\kappa}}\;\varepsilon_k
+```
+
+The step is the exact transition of the SDE, so any Δ gives the right distribution. The shock's
+scale is computed with `expm1`, which keeps a small κΔ exact, and κ = 0 gives the random walk
+X_k = X_{k−1} + σ√Δ ε_k. The half-life, the time for the expected gap to μ to halve, is ln 2/κ
+years: the default κ = 6 gives 0.116 years, about 29 trading days. The output starts one step
+after `start_value`.
+
+| Parameter | Meaning | Default |
+|---|---|---|
+| `mean` | must be `0` (anything else raises): `mu` sets the level | `0` |
+| `delta` | time step Δ (years) | `1/252` |
+| `sigma` | volatility of the shocks (per √year) | `0.125` |
+| `start_value` | X₀, the level before the first step | `0.5` |
+| `kappa` | speed of reversion (per year); half-life ln 2/κ | `6.0` |
+| `mu` | long-run level | `0.5` |
+
+```python
+import numpy as np
+import synthetica as sth
+
+kappa = np.log(2) / (20 / 252)  # a half-life of 20 trading days
+high = sth.MeanReverting(120, sigma=0.2, start_value=1.0, kappa=kappa, mu=0.5, seed=1).transform()
+low = sth.MeanReverting(120, sigma=0.2, start_value=0.0, kappa=kappa, mu=0.5, seed=2).transform()
+```
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/static/ou-dark.svg">
+  <img alt="Two mean-reverting paths over 120 trading days, one starting at 1.0 and one at 0.0, converging on mu = 0.5 along dashed expected paths, with the 20-day half-life marked where each expected path has closed half its gap" src="docs/static/ou-light.svg" width="100%">
+</picture>
+
+Two paths start 0.5 above and below μ; the expected path μ + (x₀ − μ)e^(−κt) (dashed) closes half
+the gap every 20 trading days.
+**Tested:** with a half-life of h steps the lag-1 coefficient is 2^(−1/h) and the variance after
+T is σ²(1 − e^(−2κT))/(2κ); κ = 0 adds the white noise exactly, and a non-zero `mean` raises.
+
+<a name="cir"></a>
+
+### Cox–Ingersoll–Ross · `CIR`
+
+A mean-reverting rate whose noise scales with √r, so the noise shrinks as the rate nears zero and
+the rate stays non-negative. Use it for short rates, credit intensities or variances (it is the
+variance process inside Heston).
+
+```math
+dr_t = \kappa\,(\mu - r_t)\,dt + \sigma\sqrt{r_t}\, dW_t
+```
+
+What the code does each step (Euler with full truncation, Lord et al. 2010, Δ = `delta`, $x^+ = \max(x, 0)$, $\varepsilon_k \sim N(0, 1)$):
+
+```math
+\tilde r_k = \tilde r_{k-1} + \kappa\,\big(\mu - \tilde r_{k-1}^{+}\big)\,\Delta + \sigma\sqrt{\tilde r_{k-1}^{+}}\,\sqrt{\Delta}\;\varepsilon_k, \qquad r_k = \tilde r_k^{+}
+```
+
+The internal state r̃ can dip below zero; the drift and the square root use its positive part,
+and the output is the positive part, so a rate is never negative. The Feller condition
+2κμ ≥ σ² keeps the exact process away from zero; when it fails the rate touches zero, which the
+scheme handles by leaving an atom at zero that the exact process does not have (about 14% of the
+values at one year with the chart's parameters, fewer with smaller steps): code that takes log(r)
+or divides by r must allow for zeros. The defaults satisfy it (2κμ = 6 against σ² ≈ 0.016). The state starts at
+r̃₀ = `start_value`, and the output starts one step later.
+
+| Parameter | Meaning | Default |
+|---|---|---|
+| `mean` | must be `0` (anything else raises): `mu` sets the level | `0` |
+| `delta` | time step Δ (years) | `1/252` |
+| `sigma` | volatility; a step's shock is σ√(r⁺Δ) ε | `0.125` |
+| `start_value` | r₀, the rate before the first step | `0.5` |
+| `kappa` | speed of reversion (per year) | `6.0` |
+| `mu` | long-run rate | `0.5` |
+
+```python
+import synthetica as sth
+
+# Feller violated: 2 * 0.8 * 0.03 = 0.048 < 0.3**2 = 0.09
+rates = sth.CIR(5 * 252, 500, start_value=0.05, mu=0.03, kappa=0.8, sigma=0.3, seed=1).transform()
+```
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/static/cir-dark.svg">
+  <img alt="CIR rates over 5 years with the Feller condition violated: a few thin paths, a 5 to 95 percent band whose lower edge sits at zero, the exact mean decaying from 5% to 3%, and one highlighted path that stays at zero for 90 days without going below" src="docs/static/cir-light.svg" width="100%">
+</picture>
+
+Over 500 paths the mean decays from 5% to 3% as μ + (r₀ − μ)e^(−κt), the band's lower edge sits
+at zero, and the highlighted path spends 90 days at exactly zero but never goes below (the time at zero
+comes from the scheme; the exact process only touches zero).
+**Tested:** with Feller violated (r₀ = 0, μ = 0.02, κ = 0.5, σ = 0.3) every rate is ≥ 0 and the
+one-year mean and variance match the exact CIR moments; a non-zero `mean` raises.
+
+<a name="ar"></a>
+
+### Autoregressive · `AutoRegressive`
+
+An autoregressive process of any order: each value is a weighted sum of the previous ones plus
+Gaussian noise, and the length of the `ar` list sets the order. Use it for stationary signals with
+short memory, or to check that a model recovers known lag coefficients. `sth.AR` is an alias.
+
+```math
+x_t = c + \sum_{j=1}^{p} a_j\, x_{t-j} + \varepsilon_t, \qquad \varepsilon_t \sim N(0, s^2)
+```
+
+What the code does each step (exact recursion from zeros, Δ = `delta`):
+
+```math
+x_t = \sum_{j=1}^{p} a_j\, x_{t-j} + \varepsilon_t, \qquad \varepsilon_t \sim N\big(\text{mean},\ \sigma^2 \Delta\big), \qquad x_0 = x_{-1} = \dots = x_{1-p} = 0
+```
+
+| Parameter | Meaning | Default |
+|---|---|---|
+| `ar` | coefficients a₁ … aₚ, as a list; its length is the order p. Not checked: pass a stationary set (for an AR(2): `ar[1] > -1`, `ar[0] + ar[1] < 1`, `ar[1] - ar[0] < 1`) or the paths explode | `None` → `[0.8]` |
+| `mean` | noise mean, which acts as the intercept c: a stationary path settles at mean / (1 − sum of `ar`), not at `mean` | `0` |
+| `sigma` | noise scale: each step's noise has standard deviation σ√Δ | `0.125` |
+| `delta` | time step; it only scales the noise | `1/252` |
+
+```python
+import synthetica as sth
+
+x = sth.AutoRegressive(5000, ar=[1.2, -0.7], seed=1).transform()
+acf = [x.autocorr(k) for k in range(1, 16)]  # sample ACF, lags 1-15
+```
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/static/ar-dark.svg">
+  <img alt="Bar chart of the sample autocorrelation of one 5,000-step AR(2) path with ar = [1.2, -0.7] at lags 1 to 15: a damped wave with a period of about 8 steps, with the Yule–Walker values as orange dots on top of the bars." src="docs/static/ar-light.svg" width="100%">
+</picture>
+
+The sample ACF of one long path sits on the Yule–Walker values ρ₁ = a₁ / (1 − a₂), ρₖ = a₁ρₖ₋₁ + a₂ρₖ₋₂, a damped wave because this AR(2) has complex roots.
+**Tested:** least squares on the two lags of 200 paths of 1,000 steps with `ar=[0.5, -0.3]` recovers both coefficients within 0.01.
+
+<a name="narma"></a>
+
+### NARMA · `NARMA`
+
+A nonlinear autoregressive moving-average signal of order n, driven by uniform random inputs
+([Atiya & Parlos, 2000](https://doi.org/10.1109/72.846741)). Each output depends on the last n
+outputs and on the product of the newest input and the one n − 1 steps before it, so a model must
+remember n steps to predict it. It is a benchmark for sequence models (recurrent networks,
+reservoir computing), not a price model.
+
+```math
+y(k+1) = a_0\, y(k) + a_1\, y(k) \sum_{i=0}^{n-1} y(k-i) + a_2\, u(k-n+1)\, u(k) + a_3, \qquad u(k) \sim U(0, 0.5)
+```
+
+What the code does each step (exact recursion; there is no Δ, the step is the time unit):
+
+```math
+u_k = \tfrac{1}{2}\, \Phi(z_k), \quad z_k \sim N(0, 1), \qquad y_{k+1} = s\Big(a_0\, y_k + a_1\, y_k \sum_{i=0}^{n-1} y_{k-i} + a_2\, u_{k-n+1}\, u_k + a_3\Big)
+```
+
+The first n rows, y₀ … yₙ₋₁, are history set to `start_value` and are not returned. Φ is the normal
+CDF, so the inputs are uniform on (0, 0.5). `transform(matrix=...)` correlates the z's across paths
+(a Gaussian copula) and `transform(copula=...)` replaces Φ(z) with the copula's draws: the inputs
+become dependent across paths, and each path is still a NARMA path.
+
+`s` is set by `stabilize`. NARMA-10 has an unstable balance point near y ≈ 1.02: a run of large
+inputs can push a path over it, and the path then runs to infinity (1–2% of 3,000-step paths,
+about 5% of 10,000-step ones).
+With `'redraw'` (s is the identity) the code reruns those paths with new inputs, all of them when a
+matrix or copula ties them, up to 100 times before it raises: the output is NARMA given that it
+stays bounded. With `'tanh'` every step is squashed into (−1, 1) (Jaeger, 2003): it never blows
+up, but it is a different system, whose mean level is about 14% lower at the default coefficients.
+
+| Parameter | Meaning | Default |
+|---|---|---|
+| `start_value` | value of the n history rows before the first output | `0.5` |
+| `n` | order: the number of past outputs in the sum, and n − 1 is the lag between the two inputs | `10` |
+| `a` | the four coefficients [a₀, a₁, a₂, a₃] | `None` → `[0.3, 0.05, 1.5, 0.1]` |
+| `stabilize` | what to do with paths that blow up: `'redraw'` their inputs or squash every step with `'tanh'` | `'redraw'` |
+
+```python
+import synthetica as sth
+
+y = sth.NARMA(300, seed=7).transform()                         # NARMA-10
+y_tanh = sth.NARMA(300, stabilize='tanh', seed=7).transform()  # bounded in (-1, 1)
+```
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/static/narma-dark.svg">
+  <img alt="Two stacked panels over 300 steps. Top: a NARMA-10 output that hovers around 0.4 and climbs to about 0.95 near step 55. Bottom: the uniform inputs between 0 and 0.5 that drive it, with a run of large inputs just before the climb." src="docs/static/narma-light.svg" width="100%">
+</picture>
+
+A run of large inputs around steps 35–55 lifts the output to about 0.95 before it settles back near 0.4; `transform` returns only y, so the chart rebuilds the inputs from the same seeded draw.
+**Tested:** with `a=[0, 0, 1, 0]` the output is u(k − n + 1)·u(k), whose autocorrelation is 3/7 at lag n − 1 and 0 at lag n, and with n = 1 a `matrix` or `copula` passes its Kendall's τ to the outputs; 10,000-step NARMA-10 paths stay finite with `'redraw'` (alone, with a matrix, with a vine copula) and inside (−1, 1) with `'tanh'`.
+
+## Dependence across paths
+
+`transform` ties paths together in one of two ways:
+
+- `matrix`: a correlation matrix, one row and column per path. Its Cholesky factor gives Gaussian
+  dependence: correlated on average, but with no tail dependence, so extreme days become close to
+  independent. Use it when a correlation is all you need.
+- `copula`: any copula object with one dimension per path, such as a pyvinecopulib `Bicop`
+  (2 paths) or `Vinecop` (any number); see [What `copula` accepts](#what-copula-accepts). Its draws become the shocks, so the paths share its dependence, tails included: a Clayton
+  copula makes paths crash together (lower tail), a Gumbel copula makes them rally together
+  (upper tail). Use it when joint extremes matter, for example to stress a pair or a basket.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/static/matrix-paths-dark.svg">
+  <img alt="Three panels of two GBM price paths over two years with the same first leg: at correlation -0.8 the second leg mirrors the first, at 0 it ignores it, at +0.8 it follows it" src="docs/static/matrix-paths-light.svg" width="100%">
+</picture>
+
+With one seed, leg 1 is the same in every panel, and leg 2 is ρ times leg 1's shock plus
+√(1 − ρ²) times its own: it mirrors leg 1 at ρ = −0.8, ignores it at 0 and follows it at +0.8
+(daily-return correlations −0.79, −0.02 and +0.78).
+
+```python
+import numpy as np
+import synthetica as sth
+
+m = np.array([[1, -0.8], [-0.8, 1]])  # one row and one column per path
+legs = sth.GeometricBrownianMotion(504, 2, mu=0.08, sigma=0.25, seed=2).transform(matrix=m)
+```
+
+A matrix only sets how much the legs move together on average. A copula also sets how they move
+on extreme days:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/static/copula-paths-dark.svg">
+  <img alt="Two pairs of GBM price paths over two years with the same Kendall tau of 0.6 and the same first leg: with a Gaussian matrix the legs crash together on 13 days, with a Clayton copula on 19" src="docs/static/copula-paths-light.svg" width="100%">
+</picture>
+
+Both panels have Kendall's τ = 0.6 and the same leg 1, and leg 2 comes from the same random draw
+put through each dependence, so the only difference is the dependence. On average the legs move
+together just as much; on their worst days they part with the matrix and fall together with
+Clayton: 19 days in two years when both are in their worst 5%, against 13.
+
+```python
+import numpy as np
+import pyvinecopulib as pv
+import synthetica as sth
+
+model = sth.GeometricBrownianMotion(length=504, num_paths=2, seed=1)
+
+rho = np.sin(np.pi * 0.6 / 2)                     # Kendall's tau 0.6 as a correlation
+gaussian = model.transform(matrix=np.array([[1, rho], [rho, 1]]))
+
+clayton = pv.Bicop(family=pv.families.clayton, parameters=np.array([[3.0]]))  # tau 0.6
+crash = model.transform(copula=clayton)
+```
+
+To copy the dependence of a real pair, fit a copula to its returns and pass it as it is:
+
+```python
+fitted = pv.Bicop.from_data(pv.to_pseudo_obs(returns))  # returns: real daily returns, T x 2
+synthetic = sth.GeometricBrownianMotion(len(returns), 2, seed=1).transform(copula=fitted)
+```
+
+The rank view shows the same thing on 2,000 days: each dot is one day's pair of return ranks.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/static/dependence-dark.svg">
+  <img alt="Two scatter plots of the return ranks of two paths with the same Kendall tau of 0.6: with a Gaussian matrix the worst days are shared 45 times in 100, with a Clayton copula 84 times" src="docs/static/dependence-light.svg" width="100%">
+</picture>
+
+Of path 1's 100 worst days, 45 are also among path 2's worst with the matrix, and 84 with the
+Clayton copula; the best days go the other way (48 and 21).
+
+For more than two paths, a vine chains pair copulas: here Clayton ties legs 1 and 2, Gumbel ties
+legs 2 and 3, and legs 1 and 3 are independent given leg 2 (`pv.Bicop()` is the independence
+copula).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/static/vine-paths-dark.svg">
+  <img alt="Three GBM price paths over two years from a vine copula, with a strip below marking the days when legs 1 and 2 crash together, legs 2 and 3 rally together, and legs 1 and 3 crash together" src="docs/static/vine-paths-light.svg" width="100%">
+</picture>
+
+Legs 1 and 2 share their crashes and legs 2 and 3 their rallies; legs 1 and 3, tied only through
+leg 2, crash together less often.
+
+```python
+gumbel = pv.Bicop(family=pv.families.gumbel, parameters=np.array([[2.5]]))  # tau 0.6
+vine = pv.Vinecop.from_structure(
+    structure=pv.DVineStructure(order=[1, 2, 3]),   # variable j drives path_j
+    pair_copulas=[[clayton, gumbel], [pv.Bicop()]],
+)
+three = sth.GeometricBrownianMotion(504, 3, mu=0.08, sigma=0.25, seed=4).transform(copula=vine)
+```
+
+### What `copula` accepts
+
+**Any object** whose `sample(n, seeds)` returns an n × num_paths array of numbers strictly between
+0 and 1, one column per path. `seeds` is a list of integers that synthetica derives from `seed`:
+draw from it and the output stays reproducible. synthetica imports no copula library, so you can
+use any of them. pyvinecopulib's `Bicop` and `Vinecop` already have that method, as above.
+Anything else needs a short wrapper, for example statsmodels' copulas (two paths, or an elliptical
+copula for more) or the empirical copula of real data, which copies its dependence without fitting
+any model:
+
+```python
+import numpy as np
+from scipy import stats
+from statsmodels.distributions.copula.api import ClaytonCopula, StudentTCopula
 
 
-<p align="right">(<a href="#readme-top">back to top</a>)</p>
+class Statsmodels:
+    """A statsmodels copula."""
 
-## Notes
+    def __init__(self, copula):
+        self.copula = copula
 
-### Cholesky Decomposition
-
-The Cholesky transformation (or Cholesky decomposition) is a mathematical technique used to decompose a positive definite matrix into the product of a lower triangular matrix and its transpose. This is particularly useful in various fields such as numerical analysis, optimization, and financial modeling:
-
-1. **Numerical Stability**: The Cholesky decomposition is more numerically stable than other decomposition methods for positive definite matrices.
-2. **Solving Linear Systems**: It is used to solve linear systems of equations efficiently.
-3. **Simulating Correlated Random Variables**: In finance and statistics, it is used to generate correlated random variables from uncorrelated ones.
-
-#### Mathematical Definition
-
-Given a positive definite matrix $A$, the Cholesky decomposition is a factorization such that $A = L L^T$, where:
-- $A$ is a positive definite matrix.
-- $L$ is a lower triangular matrix.
-- $L^T$ is the transpose of $L$.
+    def sample(self, n, seeds):
+        return self.copula.rvs(n, random_state=np.random.default_rng(seeds))
 
 
-#### Implementation
+class Empirical:
+    """The dependence of real data, with no model: resample whole days of return ranks."""
 
-In the context of synthetic data generation, the Cholesky transformation can be used to apply a correlation structure to a set of uncorrelated random variables. `synthetica` uses `np.linalg.cholesky` in the background
+    def __init__(self, returns):
+        self.u = stats.rankdata(returns, axis=0) / (len(returns) + 1)
 
-### Positive Definiteness
+    def sample(self, n, seeds):
+        return self.u[np.random.default_rng(seeds).integers(len(self.u), size=n)]
 
-#### What positive definite means in a covariance matrix
 
-A covariance matrix is considered positive definite if it satisfies the following key properties:
+pair = sth.GeometricBrownianMotion(504, 2, seed=1).transform(copula=Statsmodels(ClaytonCopula(theta=3)))
 
-1. It is symmetric, meaning the matrix is equal to its transpose.
-2. For any non-zero vector $x$, $x^T * C * x > 0$, where $C$ is the covariance matrix and $x^T$ is the transpose of $x$.
-3. All of its eigenvalues are strictly positive.
+corr = np.array([[1, 0.7, 0.3], [0.7, 1, 0.5], [0.3, 0.5, 1]])
+basket = sth.GeometricBrownianMotion(504, 3, seed=1).transform(
+    copula=Statsmodels(StudentTCopula(corr=corr, df=4, k_dim=3))
+)
 
-Positive definiteness in a covariance matrix has important implications:
+# returns: real daily returns, T x d; the synthetic paths keep their joint ranks day by day
+copied = sth.GeometricBrownianMotion(504, returns.shape[1], seed=1).transform(copula=Empirical(returns))
+```
 
-1. It ensures the matrix is invertible, which is crucial for many [statistical techniques](https://stats.stackexchange.com/questions/52976/is-a-sample-covariance-matrix-always-symmetric-and-positive-definite).
-2. It guarantees that the matrix represents a [valid probability distribution](https://statproofbook.github.io/P/covmat-psd.html).
-3. It allows for unique solutions in [optimization problems](https://gowrishankar.info/blog/why-covariance-matrix-should-be-positive-semi-definite-tests-using-breast-cancer-dataset/) and ensures the stability of certain algorithms.
-4. It indicates that no linear combination of the variables has zero variance, meaning all variables contribute [meaningful information](https://math.stackexchange.com/questions/114072/what-is-the-proof-that-covariance-matrices-are-always-semi-definite).
+| Source | Paths | Wrapper | Dependence |
+|---|---|---|---|
+| pyvinecopulib `Bicop` | 2 | none | any of its families, rotations included |
+| pyvinecopulib `Vinecop` | any | none | a pair copula per edge: crashes on some pairs, rallies on others |
+| statsmodels | 2, or any for Gaussian and Student-t | `Statsmodels` above | Clayton, Gumbel, Frank, Gaussian, Student-t |
+| real data | any | `Empirical` above | whatever the data has, with no model |
 
-A covariance matrix that is positive semi-definite (allowing for eigenvalues to be non-negative rather than strictly positive) is still valid, but may indicate linear dependencies among variables.
+A copula that returns exactly 0 or 1 raises a `ValueError`: the inverse normal CDF would turn it
+into an infinite shock, and the price into 0 or infinity.
 
-In practice, sample covariance matrices are often positive definite if the number of observations exceeds the number of variables and there are no perfect linear relationships among the variables.
+- synthetica depends on no copula library: install the one you use (`pip install pyvinecopulib`).
+- `matrix` and `copula` cannot be combined, and the copula needs one dimension per path; both
+  mistakes raise a `ValueError`.
+- A matrix that is not positive definite has no Cholesky factor, so synthetica replaces it with
+  the nearest one that is, using `sth.nearest_positive_definite` (Higham, 1988). Check the
+  correlations you get back when you pass a matrix built by hand or from patchy data.
 
-#### Implementation
+## Reproducibility
 
-`synthetica` automatically finds the nearest positive-definite matrix to input using `nearest_positive_definite` python function. it is directly sourced from [Computing a nearest symmetric positive semidefinite matrix](https://doi.org/10.1016/0024-3795(88)90223-6).
+`seed` fixes every random draw:
 
-#### Other Sources
+- The same seed gives the same values on every call and on every machine with the same versions of
+  numpy (and scipy for `LevyStable`, and the copula library you use).
+- numpy's global generator is never used or touched: `np.random.seed` has no effect on synthetica,
+  and synthetica does not change your own `np.random` draws.
+- `seed=None` draws fresh numbers, so each new model differs. One model caches its white noise in
+  `model.white_noise`, so calling `transform()` on it again repeats that noise, while its stream 1
+  and 2 draws (jumps, copula draws, ...) are new on each call. Setting `seed`, `mean`, `delta` or
+  `sigma` on the model clears the cache.
+- The dates are not seeded: an integer `length` gives daily dates that end today. Pass a
+  `pd.DatetimeIndex` as `length` to fix them as well.
+- Two models built with the same seed share the same noise. `GeometricBrownianMotion(seed=1)` and
+  `MeanReverting(seed=1)` get the same white noise, so their shocks are perfectly correlated. Give
+  legs that should be independent different seeds, or simulate them as paths of one model.
 
-* [MatLab](https://www.mathworks.com/matlabcentral/fileexchange/42885-nearestspd)
-* [StackOverflow](https://stackoverflow.com/questions/43238173/python-convert-matrix-to-positive-semi-definite)
-* [Gist](https://gist.github.com/fasiha/fdb5cec2054e6f1c6ae35476045a0bbd)
+## Testing
 
-<!-- CONTRIBUTING -->
+```sh
+uv run pytest
+```
+
+The dev dependencies (pytest, statsmodels, pyvinecopulib) come with `uv sync`.
+
+| Model | What its test checks |
+|---|---|
+| `GeometricBrownianMotion` | Log returns have mean (μ − σ²/2)Δ and variance σ²Δ, and are normal; E[S_T] = S₀e^(μT). |
+| `Heston` | E[S_T] = S₀e^(r_f T); the realised variance follows the variance process, even with ν = 1 (variance often at zero); volatility clusters. |
+| `Merton` | E[S_T] = S₀e^(μT) with compensated jumps; step variance σ²Δ + λΔ(jump_mu² + var); jumps beyond 3 standard deviations. |
+| `LevyStable` | Return quantiles match the stable law with scale σΔ^(1/α); with a matrix, Kendall's τ = (2/π) arcsin ρ. |
+| `MeanReverting` | The lag-1 coefficient matches the half-life; variance at T is σ²(1 − e^(−2κT))/(2κ); κ = 0 is an exact random walk; no unit root; `mean` must be 0. |
+| `CIR` | Mean and variance at T match the closed form with the Feller condition violated (2κμ < σ²); rates stay at or above 0; no unit root; `mean` must be 0. |
+| `AutoRegressive` | Least squares on the lags recovers the coefficients. |
+| `NARMA` | Inputs are wired right (autocorrelation 3/7 at lag n − 1, 0 at lag n); a matrix ties the inputs, not the outputs; paths stay finite with `'redraw'` (also with a matrix or a copula) and inside (−1, 1) with `'tanh'`. |
+| `Seasonal` | The mean price matches S₀e^(μt) times the seasonal factor at five dates through the cycle. |
+| `Cyclical` | The cycle has standard deviation `amplitude` and autocorrelation ρᵏcos(λk); E[S_t] = S₀e^(μt). |
+| Seeds (every model) | Same seed, same output; another seed, another output; numpy's global generator untouched; right type and shape for many sizes. |
+| Copula recovery | A Clayton (θ = 3) or Gumbel (θ = 2.5) copula fitted back from GBM returns: same family, θ within 8%. |
+| Copula, own innovations | `Heston`, `LevyStable` and `NARMA` outputs carry the copula's Kendall's τ. |
+| Copula column order | An uneven 3-path vine puts each pair's τ on the right paths. |
+| Copula plumbing | Every model takes a copula reproducibly; `matrix` with `copula`, or a copula of the wrong dimension, raises. |
+| Noise (`tests/test_base.py`) | `matrix` keeps each path's mean and scale and sets the correlation; a matrix that is not positive definite is repaired; the white noise cache and its setters; dates pass through. |
+
+Tolerances are about 5 standard errors of the estimate (or 5 standard deviations over seeds), so a
+correct model passes for almost any seed, and each test was checked to fail on the bug it guards.
+
+## What's new in 0.2.0
+
+Breaking changes:
+
+- **Seeds work.** `seed=` gives the same output on every run, and numpy's global generator is
+  untouched. Seeded outputs differ from 0.1.x.
+- **`Merton`** was rewritten: `mu` is the drift (E[S_T] = S₀e^(μT), the jumps are compensated),
+  `var` is the jump variance, the new `jump_mu` is the mean jump, and `lmbda` counts jumps per year.
+- **`Poisson`** is removed: it was the Merton model with a rate that ignored `lmbda`.
+- **`MeanReverting` and `CIR`** reject a nonzero `mean`: `mu` sets their level.
+- **`Seasonal`** is a GBM around a fixed season (`amplitude`, `omega`, `peak`); its output used
+  to be noise only.
+- The `examples/` folder is gone: the examples are in this README.
+
+Fixes:
+
+- `Heston`: full truncation of the variance (Lord et al., 2010); the old scheme overstated the
+  variance by up to 10% at daily steps.
+- `LevyStable`: a step's scale is σΔ^(1/α), and dependence keeps each path exactly stable (rank
+  reordering instead of Cholesky on stable draws).
+- `MeanReverting`: exact step, so a half-life of h steps is exact; κ = 0 is a random walk.
+- `CIR`: no NaN when the rate reaches zero, and an integer `start_value` no longer freezes the path.
+- `NARMA`: `a=` is used, the input index follows the formula, and the first steps have a history.
+- A Cholesky `matrix` keeps each path's `mean`.
+- `from synthetica import *` works again (`AR` is exported).
+
+New:
+
+- `Cyclical`: a GBM around random cycles of variable length (Harvey's stochastic cycle), with
+  the cycle in `cycle`.
+- `copula=` on every `transform` (see [Dependence across paths](#dependence-across-paths)).
+- `Heston.variance`: the variance behind each step, to get the shocks back.
+- `NARMA(stabilize=...)`: `'redraw'` (default) or `'tanh'`.
+- Packaging with uv; numpy 2 and pandas 3 work.
+
 ## Contributing
 
-Contributions are what make the open source community such an amazing place to learn, inspire, and create. Any contributions you make are **greatly appreciated**.
+Issues and pull requests are welcome. The project uses [uv](https://docs.astral.sh/uv/):
 
-If you have a suggestion that would make this better, please fork the repo and create a pull request. You can also simply open an issue with the tag "enhancement".
-Don't forget to give the project a star! Thanks again!
+```sh
+uv sync                                         # the library and its dev dependencies
+uv run pytest                                   # the test suite
+uv run --group docs python docs/save_charts.py  # regenerate the README charts
+```
 
-1. Fork the Project
-2. Create your Feature Branch (`git checkout -b feature/AmazingFeature`)
-3. Commit your Changes (`git commit -m 'Add some AmazingFeature'`)
-4. Push to the Branch (`git push origin feature/AmazingFeature`)
-5. Open a Pull Request
-
-<p align="right">(<a href="#readme-top">back to top</a>)</p>
-
-
-<!-- LICENSE -->
 ## License
 
-Distributed under the BSD-3 License. See `LICENSE.txt` for more information.
-
-<p align="right">(<a href="#readme-top">back to top</a>)</p>
-
+BSD 3-Clause. See [`LICENSE`](LICENSE).

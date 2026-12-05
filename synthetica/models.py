@@ -1,5 +1,6 @@
 import numpy as np
 import pandas as pd
+from scipy.special import ndtr
 from scipy.stats import levy_stable, norm
 
 from synthetica import BaseSynthetic
@@ -72,7 +73,7 @@ class GeometricBrownianMotion(BaseSynthetic):
         )
         self.mu = mu
 
-    def transform(self, matrix: pd.DataFrame | np.ndarray = None) -> pd.Series | pd.DataFrame:
+    def transform(self, matrix: pd.DataFrame | np.ndarray = None, copula=None) -> pd.Series | pd.DataFrame:
         """
         Generate synthetic Geometric Brownian Motion (GBM) data.
 
@@ -80,6 +81,12 @@ class GeometricBrownianMotion(BaseSynthetic):
         ----------
         matrix : pd.DataFrame or np.array, optional
             The matrix applied in Cholesky decomposition (optional).
+        copula : object, optional
+            A copula with one dimension per path: any object whose 
+            `sample(n, seeds)` returns an (n, num_paths) array strictly inside 
+            (0, 1), such as a pyvinecopulib Bicop or Vinecop. Its draws drive 
+            the innovations, so the paths share its dependence, tails included. 
+            Not with `matrix`.
 
         Returns
         -------
@@ -90,11 +97,7 @@ class GeometricBrownianMotion(BaseSynthetic):
             self.mu - 0.5 * np.power(self.sigma, 2.0)
         ) * self.delta
 
-        noise = (
-            self.cholesky_transform(self.white_noise, matrix)
-            if matrix is not None
-            else self.white_noise
-        )
+        noise = self._noise(matrix, copula)
 
         paths = np.array(noise) + sigma_pow_mu_delta
         prices = self.to_prices(paths)
@@ -130,32 +133,43 @@ class Heston(BaseSynthetic):
         The correlation coefficient between two Brownian motions. Default 
         is 0.7.
     vol0 : float, optional
-        The initial volatility value. Default is 0.25^2.
+        The initial variance. Default is 0.25^2.
     rf : float, optional
         The risk-free rate. Default is 0.02.
     kappa : float, optional
-        The rate of mean reversion for the volatility. Default is 3.
+        The rate of mean reversion for the variance. Default is 3.
     theta : float, optional
-        The long-run average volatility. Default is 0.20^2.
+        The long-run average variance. Default is 0.20^2.
     nu : float, optional
-        The volatility of the volatility. Default is 0.6.
+        The volatility of the variance. Default is 0.6.
     freq : str, optional
         The frequency of the data. Default is 'D'.
     seed : int, optional
         The random seed for reproducibility. Default is None.
 
+    Note
+    ----
+    After `transform`, `variance` holds the variance behind each step's
+    return (zero where the variance process hit zero). With a `copula`, the
+    copula ties the price shocks across paths; the returns are each path's
+    volatility times its shock, so their own dependence is weaker (Kendall's
+    tau about 0.08 lower at the defaults).
+    (return - (rf - variance / 2) * delta) / sqrt(variance * delta) gives the
+    shocks back, which carry the copula exactly; skip the steps where the
+    variance is zero, which carry no shock.
+
     Example
     -------
     >>> heston_model = Heston(
     ...     length=252, 
-    ...     num_paths=1, d
-    ...     elta=1/252, 
-    ...     sigma=0.125, 
-    ...     start_value=100.0, 
-    ...     rho=0.7, 
-    ...     vol0=0.25^2, 
-    ...     rf=0.02, kappa=3, 
-    ...     theta=0.20^2, 
+    ...     num_paths=1,
+    ...     delta=1/252,
+    ...     sigma=0.125,
+    ...     start_value=100.0,
+    ...     rho=0.7,
+    ...     vol0=0.25**2,
+    ...     rf=0.02, kappa=3,
+    ...     theta=0.20**2,
     ...     nu=0.6
     ... )
     >>> synthetic_data = heston_model.transform()
@@ -195,7 +209,7 @@ class Heston(BaseSynthetic):
         self.theta = theta
         self.nu = nu
 
-    def transform(self, matrix: pd.DataFrame | np.ndarray = None) -> pd.Series | pd.DataFrame:
+    def transform(self, matrix: pd.DataFrame | np.ndarray = None, copula=None) -> pd.Series | pd.DataFrame:
         """
         Generate synthetic Heston model data.
 
@@ -203,13 +217,20 @@ class Heston(BaseSynthetic):
         ----------
         matrix : pd.DataFrame or np.array, optional
             The matrix applied in Cholesky decomposition (optional).
+        copula : object, optional
+            A copula with one dimension per path: any object whose 
+            `sample(n, seeds)` returns an (n, num_paths) array strictly inside 
+            (0, 1), such as a pyvinecopulib Bicop or Vinecop. Its draws drive 
+            the innovations, so the paths share its dependence, tails included. 
+            Not with `matrix`.
 
         Returns
         -------
         pd.Series | pd.DataFrame
             Data containing synthetic Heston model data.
         """
-        bm_volatility = np.random.multivariate_normal(
+        rng = self._rng(1)
+        bm_volatility = rng.multivariate_normal(
             mean=np.array([0, 0]),
             cov=np.array([[1, self.rho], [self.rho, 1]]),
             size=(self.length, self.num_paths)
@@ -217,6 +238,14 @@ class Heston(BaseSynthetic):
 
         if matrix is not None:
             bm_volatility = self.cholesky_transform(bm_volatility, matrix)
+        if copula is not None:
+            # Price shocks from the copula across paths; each variance shock
+            # keeps its correlation rho with its own price shock
+            z = norm.ppf(self._copula_uniforms(copula, self.length, rng, matrix))
+            bm_volatility = np.stack(
+                [z, self.rho * z + np.sqrt(1 - self.rho**2) * rng.standard_normal(z.shape)],
+                axis=-1
+            )
 
         # arrays for storing prices and variances
         prices = np.full(
@@ -231,23 +260,28 @@ class Heston(BaseSynthetic):
         )
 
         for length in range(1, self.length + 1):
+            # Full truncation (Lord et al., 2010): the variance may go below
+            # zero; only its positive part enters the drift and diffusion
+            variance = np.maximum(volatility[length-1], 0)
             prices[length] = (
                 prices[length-1]
                 * np.exp(
-                    (self.rf - 0.5 * volatility[length-1])
+                    (self.rf - 0.5 * variance)
                     * self.delta
-                    + np.sqrt(volatility[length-1] * self.delta)
+                    + np.sqrt(variance * self.delta)
                     * bm_volatility[length-1, :, 0]
                 )
             )
-            prev_vol = (
+            volatility[length] = (
                 volatility[length-1] + self.kappa *
-                (self.theta - volatility[length-1]) *
+                (self.theta - variance) *
                 self.delta + self.nu *
-                np.sqrt(volatility[length-1] * self.delta) *
+                np.sqrt(variance * self.delta) *
                 bm_volatility[length-1, :, 1]
             )
-            volatility[length] = np.maximum(prev_vol, 0)
+
+        # The variance behind each step's return, kept to get the shocks back
+        self.variance = self.to_pandas(np.maximum(volatility[:-1], 0))
 
         return self.to_pandas(prices[1:,])
 
@@ -273,11 +307,15 @@ class Merton(BaseSynthetic):
     sigma : float, optional
         The volatility of the stochastic process. Default is 0.125.
     lmbda : float, optional
-        The jump intensity parameter. Default is 0.00025.
+        The jump intensity, in jumps per unit of time (per year when delta is
+        1/252). Default is 1.0.
     var : float, optional
-        The variance of jump sizes. Default is 0.001.
+        The variance of jump sizes, in log. Default is 0.01.
     mu : float, optional
-        The expected return rate (drift) for the Merton model. Default is 0.2.
+        The expected return rate (drift) for the Merton model:
+        E[S_t] = S_0 exp(mu t). Default is 0.058.
+    jump_mu : float, optional
+        The mean jump size, in log. Default is -0.05.
     freq : str, optional
         The frequency of the data. Default is 'D'.
     seed : int, optional
@@ -285,22 +323,25 @@ class Merton(BaseSynthetic):
 
     Note
     ------
-    This method produces a sequence of Jump Sizes which represent a jump 
-    diffusion process. These jumps are combined with a geometric brownian 
-    motion (log returns) to produce the Merton model.
+    This method produces a sequence of Jump Sizes which represent a jump
+    diffusion process. These jumps are combined with a geometric brownian
+    motion (log returns) to produce the Merton model. Each step draws a
+    Poisson number of jumps, each normal in log, and the drift is compensated
+    for the jumps (Glasserman, 2004, section 3.5.1).
 
     Example
     -------
     >>> merton_model = Merton(
-    ...     length=252, 
-    ...     num_paths=1, 
-    ...     delta=1/252, 
-    ...     sigma=0.125, 
-    ...     lmbda=0.00025, 
-    ...     var=0.001, 
-    ...     mu=0.2
+    ...     length=252,
+    ...     num_paths=1,
+    ...     delta=1/252,
+    ...     sigma=0.125,
+    ...     lmbda=1.0,
+    ...     var=0.01,
+    ...     mu=0.058,
+    ...     jump_mu=-0.05
     ... )
-    synthetic_data = merton_model.transform()
+    >>> synthetic_data = merton_model.transform()
     """
 
     def __init__(
@@ -310,9 +351,10 @@ class Merton(BaseSynthetic):
         mean: float = 0,
         delta: float = 1/252,
         sigma: float = 0.125,
-        lmbda: float = 0.00025,
-        var: float = 0.001,
-        mu: float = 0.2,
+        lmbda: float = 1.0,
+        var: float = 0.01,
+        mu: float = 0.058,
+        jump_mu: float = -0.05,
         freq: str = 'D',
         seed: int = None
     ):
@@ -328,8 +370,9 @@ class Merton(BaseSynthetic):
         self.lmbda = lmbda
         self.var = var
         self.mu = mu
+        self.jump_mu = jump_mu
 
-    def transform(self, matrix: pd.DataFrame | np.ndarray = None) -> pd.Series | pd.DataFrame:
+    def transform(self, matrix: pd.DataFrame | np.ndarray = None, copula=None) -> pd.Series | pd.DataFrame:
         """
         Generate synthetic Merton model data.
 
@@ -337,187 +380,32 @@ class Merton(BaseSynthetic):
         ----------
         matrix : pd.DataFrame or np.array, optional
             The matrix applied in Cholesky decomposition (optional).
+        copula : object, optional
+            A copula with one dimension per path: any object whose 
+            `sample(n, seeds)` returns an (n, num_paths) array strictly inside 
+            (0, 1), such as a pyvinecopulib Bicop or Vinecop. Its draws drive 
+            the innovations, so the paths share its dependence, tails included. 
+            Not with `matrix`.
 
         Returns
         -------
         pd.Series | pd.DataFrame
             Data containing synthetic Merton model data.
         """
-        small_lmbda = - (1.0 / self.lmbda)
-        jump = np.zeros((self.length, self.num_paths), dtype=np.float64)
-
-        for path in range(self.num_paths):
-            s_n = time = 0
-
-            while s_n < self.length:
-                s_n += small_lmbda * np.log(np.random.uniform(0, 1))
-
-                for length in range(self.length):
-                    if time * self.delta <= s_n * self.delta <= (length + 1) * self.delta:
-                        rand = np.random.normal(self.mu, self.var)
-                        jump[length, path] += rand
-                        break
-
-                time += 1
-
-        noise = (
-            self.cholesky_transform(self.white_noise, matrix)
-            if matrix is not None
-            else self.white_noise
+        rng = self._rng(1)
+        # Jumps: a Poisson number per step, each normal in log; n normal jumps
+        # sum to a normal with mean n * jump_mu and variance n * var
+        count = rng.poisson(
+            self.lmbda * self.delta, size=(self.length, self.num_paths)
         )
-
-        paths = np.add(jump, noise)
-        prices = self.to_prices(paths)
-
-        return self.to_pandas(prices)
-
-
-class Poisson(BaseSynthetic):
-    """
-    A class for generating synthetic data using the poisson (jump) process 
-    model.
-
-    This class generates synthetic data using the poisson model, which 
-    combines a jump diffusion process with a Geometric Brownian Motion (GBM).
-
-    Attributes
-    ----------
-    length : int, optional
-        The length of the time series. Default is 252.
-    num_paths : int, optional
-        The number of paths to generate. Default is 1.
-    mean : float, optional
-        Mean (“centre”) of the distribution. Defaults to 0.
-    delta : float, optional
-        The time step size (e.g., 1/252 for daily data). Default is 1/252.
-    sigma : float, optional
-        The volatility of the GBM component. Default is 0.125.
-    lmbda : float, optional
-        The jump intensity parameter. Default is 0.00025.
-    var : float, optional
-        The jump size variance. Default is 0.001.
-    mu : float, optional
-        The mean of jump sizes. Default is 0.2.
-    freq : str, optional
-        The frequency of the data. Default is 'D'.
-    seed : int, optional
-        The random seed for reproducibility. Default is None.
-
-    Note
-    ----
-    This method produces a sequence of jump sizes which represent a jump 
-    diffusion process. These jumps are combined with a geometric brownian 
-    motion (log returns). This model is an alternative to the Merton model.
-
-    Example
-    -------
-    >>> poisson = Poisson(
-    ...     length=252, 
-    ...     num_paths=1, 
-    ...     delta=1/252, 
-    ...     sigma=0.125, 
-    ...     lmbda=0.00025, 
-    ...     var=0.001, 
-    ...     mu=0.2
-    ... )
-    synthetic_data = poisson.transform()
-    """
-
-    def __init__(
-        self,
-        length: int | pd.DatetimeIndex = 252,
-        num_paths: int = 1,
-        mean: float = 0,
-        delta: float = 1/252,
-        sigma: float = 0.125,
-        lmbda: float = 0.00025,
-        var: float = 0.001,
-        mu: float = 0.2,
-        freq: str = 'D',
-        seed: int = None
-    ):
-        super().__init__(
-            length=length,
-            num_paths=num_paths,
-            mean=mean,
-            delta=delta,
-            sigma=sigma,
-            freq=freq,
-            seed=seed
+        jump = (
+            count * self.jump_mu
+            + np.sqrt(count * self.var) * rng.standard_normal(count.shape)
         )
-        self.lmbda = lmbda
-        self.var = var
-        self.mu = mu
-
-    @property
-    def lambda_poisson(self) -> float:
-        return 2 * (1 / self.length)
-
-    @lambda_poisson.setter
-    def lambda_poisson(self, l: int | float = 2) -> float:
-        self.lambda_poisson = l * (1 / self.length)
-
-    def _inverse_poisson(self) -> int:
-        """
-        Calculate the inverse of the Poisson cumulative distribution function.
-
-        Parameters:
-        ----------
-        u : float
-            Random uniform variable.
-        lmbda : float
-            Lambda parameter for Poisson distribution.
-
-        Returns
-        -------
-        int
-            Inverse Poisson random variable.
-        """
-        poisson = np.exp(-self.lambda_poisson)
-        F = poisson
-        k = 0
-        u = np.random.rand()
-        while u > F:
-            k = k + 1
-            poisson = poisson * (self.lambda_poisson / k)
-            F = F + poisson
-
-        return k
-
-    def transform(self, matrix: pd.DataFrame | np.ndarray = None) -> pd.Series | pd.DataFrame:
-        """
-        Generate synthetic data using the Poisson model.
-
-        Parameters
-        ----------
-        matrix : pd.DataFrame or np.array, optional
-            The matrix applied in Cholesky decomposition (optional).
-
-        Returns
-        -------
-        pd.Series | pd.DataFrame
-            Data containing synthetic data following the poisson process model.
-        """
-        jump = np.zeros((self.length, self.num_paths))
-        for path in range(self.num_paths):
-            for length in range(self.length):
-                alea_poisson = self._inverse_poisson()
-                if alea_poisson != 0:
-                    for j in range(0, alea_poisson):
-                        jump[length, path] += norm.ppf(
-                            np.random.rand(),
-                            loc=self.mu,
-                            scale=self.var
-                        )
-
-        noise = (
-            self.cholesky_transform(self.white_noise, matrix)
-            if matrix is not None
-            else self.white_noise
-        )
-
-        paths = np.add(jump, noise)
-        prices = self.to_prices(paths)
+        # Ito term and jump compensator, so that E[S_t] = S_0 exp(mu t)
+        compensator = self.lmbda * (np.exp(self.jump_mu + 0.5 * self.var) - 1)
+        drift = (self.mu - 0.5 * self.sigma**2 - compensator) * self.delta
+        prices = self.to_prices(self._noise(matrix, copula) + drift + jump)
 
         return self.to_pandas(prices)
 
@@ -541,7 +429,10 @@ class LevyStable(BaseSynthetic):
     delta : float, optional
         The time step size (e.g., 1/252 for daily data). Default is 1/252.
     sigma : float, optional
-        The scale parameter of the Levy Stable distribution. Default is 0.125.
+        The scale parameter of the Levy Stable distribution, per unit of time:
+        a step of length delta has scale sigma * delta^(1/alpha). With
+        alpha = 2, a step is normal with std sigma * sqrt(2 * delta) (scipy's
+        parameterization), so sigma is not GBM's volatility. Default is 0.125.
     alpha : float, optional
         The alpha parameter of the Levy Stable distribution. Should be in the 
         range (0, 2].
@@ -604,7 +495,7 @@ class LevyStable(BaseSynthetic):
         self.alpha = alpha
         self.beta = beta
 
-    def transform(self, matrix: pd.DataFrame | np.ndarray = None) -> pd.Series | pd.DataFrame:
+    def transform(self, matrix: pd.DataFrame | np.ndarray = None, copula=None) -> pd.Series | pd.DataFrame:
         """
         Generate synthetic data using the Levy Stable Process model.
 
@@ -612,22 +503,42 @@ class LevyStable(BaseSynthetic):
         ----------
         matrix : pd.DataFrame or np.array, optional
             The matrix applied in Cholesky decomposition (optional).
+        copula : object, optional
+            A copula with one dimension per path: any object whose 
+            `sample(n, seeds)` returns an (n, num_paths) array strictly inside 
+            (0, 1), such as a pyvinecopulib Bicop or Vinecop. Its draws drive 
+            the innovations, so the paths share its dependence, tails included. 
+            Not with `matrix`.
 
         Returns
         -------
         pd.Series | pd.DataFrame
             Data containing synthetic data following the Levy Stable Process model.
         """
+        rng = self._rng(1)
+        # A stable process scales with time as delta^(1/alpha), not sqrt(delta)
         paths = levy_stable.rvs(
             self.alpha,
             self.beta,
             loc=self.mean,
-            scale=np.sqrt(self.delta) * self.sigma,
-            size=(self.length, self.num_paths)
+            scale=self.sigma * self.delta ** (1 / self.alpha),
+            size=(self.length, self.num_paths),
+            random_state=rng
         )
 
-        if matrix is not None:
-            paths = self.cholesky_transform(paths, matrix)
+        if matrix is not None or copula is not None:
+            # Dependence by reordering (Iman-Conover): each path keeps its own
+            # stable draws, ranked like correlated normals or the copula's
+            # draws, so it stays iid stable. ponytail: levy_stable.ppf is exact
+            # per row but ~2 ms per value
+            z = (
+                self._copula_uniforms(copula, self.length, rng, matrix)
+                if copula is not None
+                else self.cholesky_transform(rng.standard_normal(paths.shape), matrix)
+            )
+            paths = np.take_along_axis(
+                np.sort(paths, axis=0), z.argsort(axis=0).argsort(axis=0), axis=0
+            )
 
         prices = self.to_prices(paths)
 
@@ -652,7 +563,7 @@ class CIR(BaseSynthetic):
     num_paths : int, optional
         The number of paths to generate. Default is 1.
     mean : float, optional
-        Mean (“centre”) of the distribution. Defaults to 0.
+        Must be 0: `mu` sets the level. Defaults to 0.
     delta : float, optional
         The time step size (e.g., 1/252 for daily data). Default is 1/252.
     sigma : float, optional
@@ -660,7 +571,7 @@ class CIR(BaseSynthetic):
     start_value : float, optional
         The starting value. Default is 0.5.
     kappa : float, optional
-        The rate of mean reversion for the CIR model. Default is 3.0.
+        The rate of mean reversion for the CIR model. Default is 6.0.
     mu : float, optional
         The long-run average interest rate for the CIR model. Default is 0.5.
     freq : str, optional
@@ -718,7 +629,7 @@ class CIR(BaseSynthetic):
         self.kappa = kappa
         self.mu = mu
 
-    def transform(self, matrix: pd.DataFrame | np.ndarray = None) -> pd.Series | pd.DataFrame:
+    def transform(self, matrix: pd.DataFrame | np.ndarray = None, copula=None) -> pd.Series | pd.DataFrame:
         """
         Generate synthetic interest rate data using the Cox-Ingersoll-Ross 
         (CIR) model.
@@ -734,30 +645,40 @@ class CIR(BaseSynthetic):
         ----------
         matrix : pd.DataFrame or np.array, optional
             The matrix applied in Cholesky decomposition (optional).
+        copula : object, optional
+            A copula with one dimension per path: any object whose 
+            `sample(n, seeds)` returns an (n, num_paths) array strictly inside 
+            (0, 1), such as a pyvinecopulib Bicop or Vinecop. Its draws drive 
+            the innovations, so the paths share its dependence, tails included. 
+            Not with `matrix`.
 
         Returns
         -------
         pd.Series | pd.DataFrame
             Data containing synthetic interest rate data.
         """
-        paths = np.full((self.length+1, self.num_paths), self.start_value)
-
-        noise = (
-            self.cholesky_transform(self.white_noise, matrix)
-            if matrix is not None
-            else self.white_noise
+        if self.mean != 0:
+            # mu is the level; a noise mean would act as a second, hidden drift
+            # and move the long-run level away from mu
+            raise ValueError(f"{self} sets its level with mu; mean must be 0.")
+        paths = np.full(
+            (self.length+1, self.num_paths), self.start_value, dtype=np.float64
         )
 
+        noise = self._noise(matrix, copula)
+
         for length in range(1, self.length + 1):
+            # Full truncation (Lord et al., 2010), as in Heston
+            rate = np.maximum(paths[length-1], 0)
             drift = (
-                self.kappa * (self.mu - paths[length-1]) * self.delta
+                self.kappa * (self.mu - rate) * self.delta
             )
             deviation = (
-                np.sqrt(paths[length-1]) * noise[length-1]
+                np.sqrt(rate) * noise[length-1]
             )
             paths[length] = paths[length-1] + drift + deviation
 
-        return self.to_pandas(paths[1:,])
+        return self.to_pandas(np.maximum(paths[1:,], 0))
 
 
 class MeanReverting(BaseSynthetic):
@@ -778,7 +699,7 @@ class MeanReverting(BaseSynthetic):
     num_paths : int, optional
         The number of paths to generate. Default is 1.
     mean : float, optional
-        Mean (“centre”) of the distribution. Defaults to 0.
+        Must be 0: `mu` sets the level. Defaults to 0.
     delta : float, optional
         The time step size (e.g., 1/252 for daily data). Default is 1/252.
     sigma : float, optional
@@ -786,8 +707,8 @@ class MeanReverting(BaseSynthetic):
     start_value : float, optional
         The starting value. Default is 0.5.
     kappa : float, optional
-        The rate of mean reversion for the Ornstein-Uhlenbeck model. Default 
-        is 3.0.
+        The rate of mean reversion for the Ornstein-Uhlenbeck model. Default
+        is 6.0.
     mu : float, optional
         The long-run average interest rate for the Ornstein-Uhlenbeck model.
         Default is 0.5.
@@ -836,7 +757,7 @@ class MeanReverting(BaseSynthetic):
         self.kappa = kappa
         self.mu = mu
 
-    def transform(self, matrix: pd.DataFrame | np.ndarray = None) -> pd.Series | pd.DataFrame:
+    def transform(self, matrix: pd.DataFrame | np.ndarray = None, copula=None) -> pd.Series | pd.DataFrame:
         """
         Generate synthetic mean-reverting data using the Ornstein-Uhlenbeck
         model.
@@ -845,29 +766,37 @@ class MeanReverting(BaseSynthetic):
         ----------
         matrix : pd.DataFrame or np.array, optional
             The matrix applied in Cholesky decomposition (optional).
+        copula : object, optional
+            A copula with one dimension per path: any object whose 
+            `sample(n, seeds)` returns an (n, num_paths) array strictly inside 
+            (0, 1), such as a pyvinecopulib Bicop or Vinecop. Its draws drive 
+            the innovations, so the paths share its dependence, tails included. 
+            Not with `matrix`.
 
         Returns
         -------
         pd.Series | pd.DataFrame
             Data containing synthetic mean-reverting data.
         """
+        if self.mean != 0:
+            # mu is the level; a noise mean would act as a second, hidden drift
+            # and move the long-run level away from mu
+            raise ValueError(f"{self} sets its level with mu; mean must be 0.")
         paths = np.full(
             (self.length+1, self.num_paths), self.start_value, dtype=np.float64
         )
 
-        noise = (
-            self.cholesky_transform(self.white_noise, matrix)
-            if matrix is not None
-            else self.white_noise
-        )
+        noise = self._noise(matrix, copula)
+        # Exact step: x' = mu + (x - mu) exp(-kappa dt) + shock, the shock's
+        # std being sigma sqrt((1 - exp(-2 kappa dt)) / (2 kappa)); expm1 keeps
+        # small kappa exact, and kappa = 0 is the random walk's limit
+        decay = np.exp(-self.kappa * self.delta)
+        x = 2 * self.kappa * self.delta
+        scale = np.sqrt(-np.expm1(-x) / x) if x != 0 else 1.0
+        shock = self.mean + (noise - self.mean) * scale
 
         for length in range(1, self.length + 1):
-            drift = (
-                self.kappa * (self.mu - paths[length-1]) * self.delta
-            )
-            deviation = noise[length - 1]
-
-            paths[length] = paths[length-1] + drift + deviation
+            paths[length] = self.mu + (paths[length-1] - self.mu) * decay + shock[length - 1]
 
         return self.to_pandas(paths[1:,])
 
@@ -891,8 +820,6 @@ class AutoRegressive(BaseSynthetic):
         The time step size (e.g., 1/252 for daily data). Default is 1/252.
     sigma : float, optional
         The volatility of the stochastic processes. Default is 0.125.
-    start_value : float, optional
-        The starting value. Default is 0.5.
     ar : list of float, optional
         Coefficients for the AR model. The number of coefficients defines the 
         order. E.g., [0.8, -0.2] for an AR(2) process. IF None, it defaults to
@@ -924,10 +851,10 @@ class AutoRegressive(BaseSynthetic):
             freq=freq,
             seed=seed
         )
-        self.ar = ar or [0.8]
+        self.ar = [0.8] if ar is None else list(ar)
         self.order = len(self.ar)
 
-    def transform(self, matrix: pd.DataFrame | np.ndarray = None) -> pd.Series | pd.DataFrame:
+    def transform(self, matrix: pd.DataFrame | np.ndarray = None, copula=None) -> pd.Series | pd.DataFrame:
         """
         Generate synthetic autoregressive (AR) data.
 
@@ -935,6 +862,12 @@ class AutoRegressive(BaseSynthetic):
         ----------
         matrix : pd.DataFrame or np.array, optional
             The matrix applied in Cholesky decomposition (optional).
+        copula : object, optional
+            A copula with one dimension per path: any object whose 
+            `sample(n, seeds)` returns an (n, num_paths) array strictly inside 
+            (0, 1), such as a pyvinecopulib Bicop or Vinecop. Its draws drive 
+            the innovations, so the paths share its dependence, tails included. 
+            Not with `matrix`.
 
         Returns
         -------
@@ -944,11 +877,7 @@ class AutoRegressive(BaseSynthetic):
         """
         paths = np.zeros((self.length+1, self.num_paths), dtype=np.float64)
 
-        noise = (
-            self.cholesky_transform(self.white_noise, matrix)
-            if matrix is not None
-            else self.white_noise
-        )
+        noise = self._noise(matrix, copula)
 
         for length in range(1, self.length + 1):
             deviation = noise[length - 1]
@@ -960,7 +889,7 @@ class AutoRegressive(BaseSynthetic):
 
 
 class NARMA(BaseSynthetic):
-    """
+    r"""
     A class for generating synthetic non-linear Autoregressive Moving Average 
     model.
 
@@ -971,7 +900,12 @@ class NARMA(BaseSynthetic):
     y(k+1) = a_0 y(k) + a_1 y(k) \sum_{i=0}^{n-1} y(k-i) + a_2 u(k-(n-1)) u(k) + a_3
     $$
 
-    where $u$ is generated from $U(0, 0.5)$.
+    where $u$ is generated from $U(0, 0.5)$. A `matrix` makes the inputs $u$
+    dependent across paths (Gaussian copula), so each path stays a NARMA path.
+
+    NARMA-10 has an unstable balance point near $y = 1.02$: a run of large
+    inputs can push a path over it, to infinity (1-2% of 3,000-step paths,
+    about 5% of 10,000-step paths). `stabilize` handles it.
 
     [^1]: Harvard University [official documentation](http://ieeexplore.ieee.org.ezp-prod1.hul.harvard.edu/stamp/stamp.jsp?arnumber=846741)
 
@@ -983,12 +917,20 @@ class NARMA(BaseSynthetic):
     num_paths : int, optional
         The number of paths to generate. Default is 1.
     start_value : float, optional
-        The starting value. Default is 0.5.
+        The starting value, also used as the n steps of history before the
+        first output. Default is 0.5.
     n : int, optional
         The order of the NARMA process. Default is 10.
     a : list, optional
-        Coefficients for the NARMA model. When None, we use reference 
+        Coefficients for the NARMA model. When None, we use reference
         coefficients [0.3, 0.05, 1.5, 0.1]. Default is None.
+    stabilize : str, optional
+        'redraw' keeps the NARMA recursion and redraws the inputs of any path
+        that blows up (with a `matrix`, of all paths, as they are tied): the
+        output is NARMA given that it stays bounded. 'tanh' squashes every
+        step into (-1, 1) (Jaeger, 2003): it never blows up, but it is a
+        different system (the typical level is about 14% lower). Default is
+        'redraw'.
     freq : str, optional
         The frequency of the data. Default is 'D'.
     seed : int, optional
@@ -1002,6 +944,7 @@ class NARMA(BaseSynthetic):
         start_value: float = 0.5,
         n: int = 10,
         a: list | None = None,
+        stabilize: str = 'redraw',
         freq: str = 'D',
         seed: int = None
     ):
@@ -1012,7 +955,7 @@ class NARMA(BaseSynthetic):
             seed=seed
         )
         self.n = n
-        self.a = [0.3, 0.05, 1.5, 0.1] or a
+        self.a = [0.3, 0.05, 1.5, 0.1] if a is None else list(a)
         self.start_value = start_value
 
         if len(self.a) != 4:
@@ -1020,8 +963,32 @@ class NARMA(BaseSynthetic):
                 "We need 4 Coefficients for the NARMA model. Number of coeff is "
                 f"{len(self.a)}."
             )
+        if stabilize not in ('redraw', 'tanh'):
+            raise ValueError(
+                f"stabilize must be 'redraw' or 'tanh', not {stabilize!r}"
+            )
+        self.stabilize = stabilize
 
-    def transform(self, matrix: pd.DataFrame | np.ndarray = None) -> pd.Series | pd.DataFrame:
+    def _recursion(self, u: np.ndarray) -> np.ndarray:
+        """
+        y(k+1) = a0 y(k) + a1 y(k) sum_{i<n} y(k-i) + a2 u(k-n+1) u(k) + a3,
+        after n rows of history at start_value; squashed by tanh if asked.
+        """
+        n = self.n
+        paths = np.full(u.shape, self.start_value, dtype=np.float64)
+        squash = np.tanh if self.stabilize == 'tanh' else (lambda x: x)
+        # Overflow is how a path blows up; 'redraw' finds it afterwards
+        with np.errstate(over='ignore', invalid='ignore'):
+            for k in range(n - 1, len(u) - 1):
+                paths[k + 1] = squash(
+                    self.a[0] * paths[k]
+                    + self.a[1] * paths[k] * paths[k - n + 1:k + 1].sum(axis=0)
+                    + self.a[2] * u[k - n + 1] * u[k]
+                    + self.a[3]
+                )
+        return paths[n:]
+
+    def transform(self, matrix: pd.DataFrame | np.ndarray = None, copula=None) -> pd.Series | pd.DataFrame:
         """
         Generate synthetic Non-linear Autoregressive Moving Average (NARMA) 
         data.
@@ -1030,75 +997,103 @@ class NARMA(BaseSynthetic):
         ----------
         matrix : pd.DataFrame or np.array, optional
             The matrix applied in Cholesky decomposition (optional).
+        copula : object, optional
+            A copula with one dimension per path: any object whose 
+            `sample(n, seeds)` returns an (n, num_paths) array strictly inside 
+            (0, 1), such as a pyvinecopulib Bicop or Vinecop. Its draws drive 
+            the innovations, so the paths share its dependence, tails included. 
+            Not with `matrix`.
 
         Returns
         -------
         pd.Series | pd.DataFrame
             Data containing non-linear Autoregressive Moving Average (NARMA) data.
         """
-        paths = np.full(
-            (self.length+1, self.num_paths),
-            self.start_value,
-            dtype=np.float64
+        rng = self._rng(1)
+
+        def inputs(num_paths):
+            # u ~ U(0, 0.5), dependent across paths through `copula`, or a
+            # Gaussian copula when `matrix` is given
+            if copula is not None:
+                return 0.5 * self._copula_uniforms(
+                    copula, self.length + self.n, rng, matrix
+                )
+            z = rng.standard_normal((self.length + self.n, num_paths))
+            if matrix is not None:
+                z = self.cholesky_transform(z, matrix)
+            # ndtr is the normal CDF without scipy.stats' overhead
+            return 0.5 * ndtr(z)
+
+        paths = self._recursion(inputs(self.num_paths))
+        # 'redraw': rerun the paths that blew up with new inputs; with a matrix
+        # or a copula the paths are tied, so all of them are redrawn. ponytail: a path that
+        # starts running away in its last few steps is still finite and kept
+        # (about 1 in 10,000 at the default coefficients)
+        for _ in range(100):
+            bad = ~np.isfinite(paths).all(axis=0)
+            if self.stabilize != 'redraw' or not bad.any():
+                return self.to_pandas(paths)
+            if matrix is not None or copula is not None:
+                bad[:] = True
+            paths[:, bad] = self._recursion(inputs(bad.sum()))
+        if np.isfinite(paths).all():
+            return self.to_pandas(paths)
+        raise ValueError(
+            "NARMA paths still blow up after 100 redraws: shorten the paths, "
+            "use fewer correlated paths, or stabilize='tanh'"
         )
-        # Uniform data
-        u = np.random.uniform(
-            low=0,
-            high=0.5,
-            size=(self.length + 1, self.num_paths)
-        )
-
-        for length in range(1, self.length + 1):
-            paths[length] = (
-                self.a[0] * paths[length - 1] +
-                self.a[1] * paths[length - 1] * sum(paths[length - self.n:length]) +
-                self.a[2] * u[length - self.n] * u[length] +
-                self.a[3]
-            )
-
-        if matrix is not None:
-            paths = self.cholesky_transform(paths, matrix)
-
-        return self.to_pandas(paths[1:,])
 
 
 class Seasonal(BaseSynthetic):
     """
-    A class for generating seasonal patterns model. The seasonal pattern is 
-    generated using the sinusoidal function
+    A class for generating prices that follow a geometric Brownian motion
+    around a fixed seasonal cycle.
 
     Note
     ----
-    The data generation process compute: a sin(2π ft + p).
-    where t is a time vector from 0 to length - 1, a is the random amplitude 
-    values with a normal distribution (mean=1, std=0.1), f is the random 
-    frequency values with a normal distribution (mean=0.1, std=0.01). We then 
-    adjust the mean and std based on the desired seasonality. Finally, p is the 
-    random phase shifts uniformly distributed between 0 and 2π.
+    The log price is a GBM plus a cosine wave of fixed period, the same every
+    year and on every path (for example, gas prices that peak every winter):
 
-    Parameters
+    log S_t = log S_0 + (mu - sigma^2 / 2) t + sigma W_t
+              + amplitude (cos(2 pi omega (t - peak)) - cos(2 pi omega peak))
+
+    so E[S_t] = S_0 exp(mu t) times the seasonal factor
+    exp(amplitude (cos(2 pi omega (t - peak)) - cos(2 pi omega peak))). The
+    step is exact. t is in units of `delta` (years for 1/252) and starts at 0.
+
+    Attributes
     ----------
-    length : int, optional
-        The length of the time series. Default is 252.
+    length : int | pd.DatetimeIndex, optional
+        The length of the time series or a date index. Default is 252.
     num_paths : int, optional
         The number of paths to generate. Default is 1.
     mean : float, optional
-        Mean (“centre”) of the distribution. Defaults to 0.
+        Constant added to every log return; keep 0. Defaults to 0.
     delta : float, optional
         The time step size (e.g., 1/252 for daily data). Default is 1/252.
     sigma : float, optional
-        The volatility of the amplitude process. Default is 0.125.
+        The volatility of the log price, per year. Default is 0.125.
+    mu : float, optional
+        The drift, per year: the trend that the season moves around. 
+        Default is 0.058.
+    amplitude : float, optional
+        The seasonal swing of the log price: 0.1 moves the price about 10%
+        above and below its trend. Default is 0.1.
     omega : float, optional
-        How often the wave oscillates or repeats its cycle per unit time. It 
-        represents the rate of change of the phase of a sinusoidal waveform.
-        Defaults to 1.0.
-    phi : float, optional
-        Represents the phase angle, the duration of one cycle of the wave or 
-        the variation of the frequency (omega)
+        Seasonal cycles per unit of time (per year when delta is 1/252): 1 is
+        annual, 4 quarterly. Default is 1.0.
+    peak : float, optional
+        When in the cycle the season is highest, in units of time from the
+        start (0.25 peaks a quarter of a year in). Default is 0.0.
     freq : str, optional
         The frequency of the data. Default is 'D'.
     seed : int, optional
         The random seed for reproducibility. Default is None.
+
+    Example
+    -------
+    >>> model = Seasonal(length=756, num_paths=100, amplitude=0.15, peak=0.0)
+    >>> prices = model.transform()
     """
 
     def __init__(
@@ -1108,8 +1103,10 @@ class Seasonal(BaseSynthetic):
         mean: float = 0,
         delta: float = 1/252,
         sigma: float = 0.125,
+        mu: float = 0.058,
+        amplitude: float = 0.1,
         omega: float = 1.0,
-        phi: float = 0.4,
+        peak: float = 0.0,
         freq: str = 'D',
         seed: int = None
     ):
@@ -1122,49 +1119,167 @@ class Seasonal(BaseSynthetic):
             freq=freq,
             seed=seed
         )
+        self.mu = mu
+        self.amplitude = amplitude
         self.omega = omega
-        self.phi = phi
+        self.peak = peak
 
-    def transform(self, matrix: pd.DataFrame | np.ndarray = None) -> pd.Series | pd.DataFrame:
+    def transform(self, matrix: pd.DataFrame | np.ndarray = None, copula=None) -> pd.Series | pd.DataFrame:
         """
-        Generate synthetic seasonal patterns data.
+        Generate seasonal GBM prices.
 
         Parameters
         ----------
         matrix : pd.DataFrame or np.array, optional
             The matrix applied in Cholesky decomposition (optional).
+        copula : object, optional
+            A copula with one dimension per path: any object whose 
+            `sample(n, seeds)` returns an (n, num_paths) array strictly inside 
+            (0, 1), such as a pyvinecopulib Bicop or Vinecop. Its draws drive 
+            the innovations, so the paths share its dependence, tails included. 
+            Not with `matrix`.
 
         Returns
         -------
         pd.Series | pd.DataFrame
-            Data containing seasonal patterns.
-
+            Prices starting one step after 100.
         """
-        # A time vector from 0 to length - 1.
-        t = np.arange(self.length).reshape(-1, 1)
-        
-        # Random amplitude values
-        amplitude = (
-            self.cholesky_transform(self.white_noise, matrix)
-            if matrix is not None
-            else self.white_noise
-        )
-       
-        #  Random frequency values
-        frequency = np.random.normal(
-            loc=self.omega,
-            scale=self.phi,
-            size=(self.length, self.num_paths)
-        )
-        
-        # Random phase shifts uniformly distributed between 0 and 2pi.
-        phase = np.random.uniform(
-            low=0,
-            high=2*np.pi,
-            size=(self.length, self.num_paths)
-        )
-        
-        # Generate the seasonal patterns
-        paths = amplitude * np.sin(2 * np.pi * frequency * t + phase)
+        # Step-end times from the start; the season is the same for every path
+        t = self.delta * np.arange(self.length + 1).reshape(-1, 1)
+        season = self.amplitude * np.cos(2 * np.pi * self.omega * (t - self.peak))
+        drift = (self.mu - 0.5 * self.sigma**2) * self.delta
+        log_returns = self._noise(matrix, copula) + drift + np.diff(season, axis=0)
 
-        return self.to_pandas(paths)
+        return self.to_pandas(self.to_prices(log_returns))
+
+
+class Cyclical(BaseSynthetic):
+    """
+    A class for generating prices that follow a geometric Brownian motion
+    around a random cycle of variable length (for example, a business cycle).
+
+    Note
+    ----
+    The log price is a GBM plus Harvey's (1989) stochastic cycle c_t: each
+    step turns the pair (c, c*) by lambda = 2 pi delta / period, shrinks it by
+    rho = 2^(-delta / halflife) and adds two independent shocks of standard
+    deviation amplitude sqrt(1 - rho^2):
+
+    c_t  = rho (cos(lambda) c_{t-1} + sin(lambda) c*_{t-1}) + shock
+    c*_t = rho (-sin(lambda) c_{t-1} + cos(lambda) c*_{t-1}) + shock
+
+    The cycle starts from its stationary law, so each path has its own phase
+    and size; it has standard deviation `amplitude` and autocorrelation
+    rho^k cos(lambda k), so cycles last about `period` but vary in length and
+    size, more so when `halflife` is short. The cycle's lift on the mean,
+    E[exp(c_t - c_0)] = exp(amplitude^2 (1 - rho^k cos(lambda k))), is taken
+    out, so E[S_t] = S_0 exp(mu t) as in a GBM. After `transform`, `cycle`
+    holds c_t behind each row. `matrix` and `copula` tie the GBM shocks across
+    paths; the cycles stay independent.
+
+    Attributes
+    ----------
+    length : int | pd.DatetimeIndex, optional
+        The length of the time series or a date index. Default is 252.
+    num_paths : int, optional
+        The number of paths to generate. Default is 1.
+    mean : float, optional
+        Constant added to every log return; keep 0. Defaults to 0.
+    delta : float, optional
+        The time step size (e.g., 1/252 for daily data). Default is 1/252.
+    sigma : float, optional
+        The volatility of the log price, per year. Default is 0.125.
+    mu : float, optional
+        The drift, per year: E[S_t] = S_0 exp(mu t). Default is 0.058.
+    amplitude : float, optional
+        The typical size of the cycle in log price (its standard deviation):
+        0.15 moves the price about 15% around its trend. Default is 0.15.
+    period : float, optional
+        The typical length of one cycle, in units of time (years when delta
+        is 1/252). Default is 4.0.
+    halflife : float, optional
+        How long the cycle keeps its shape, in units of time: long gives
+        regular cycles, short irregular ones. Default is 3.0.
+    freq : str, optional
+        The frequency of the data. Default is 'D'.
+    seed : int, optional
+        The random seed for reproducibility. Default is None.
+
+    Example
+    -------
+    >>> model = Cyclical(length=2520, num_paths=5, amplitude=0.15, period=4.0)
+    >>> prices = model.transform()
+    >>> cycle = model.cycle
+    """
+
+    def __init__(
+        self,
+        length: int | pd.DatetimeIndex = 252,
+        num_paths: int = 1,
+        mean: float = 0,
+        delta: float = 1/252,
+        sigma: float = 0.125,
+        mu: float = 0.058,
+        amplitude: float = 0.15,
+        period: float = 4.0,
+        halflife: float = 3.0,
+        freq: str = 'D',
+        seed: int = None
+    ):
+        super().__init__(
+            length=length,
+            num_paths=num_paths,
+            mean=mean,
+            delta=delta,
+            sigma=sigma,
+            freq=freq,
+            seed=seed
+        )
+        self.mu = mu
+        self.amplitude = amplitude
+        self.period = period
+        self.halflife = halflife
+
+    def transform(self, matrix: pd.DataFrame | np.ndarray = None, copula=None) -> pd.Series | pd.DataFrame:
+        """
+        Generate cyclical GBM prices.
+
+        Parameters
+        ----------
+        matrix : pd.DataFrame or np.array, optional
+            The matrix applied in Cholesky decomposition (optional).
+        copula : object, optional
+            A copula with one dimension per path: any object whose 
+            `sample(n, seeds)` returns an (n, num_paths) array strictly inside 
+            (0, 1), such as a pyvinecopulib Bicop or Vinecop. Its draws drive 
+            the innovations, so the paths share its dependence, tails included. 
+            Not with `matrix`.
+
+        Returns
+        -------
+        pd.Series | pd.DataFrame
+            Prices starting one step after 100.
+        """
+        rng = self._rng(1)
+        lam = 2 * np.pi * self.delta / self.period
+        rho = 0.5 ** (self.delta / self.halflife)
+        shock = self.amplitude * np.sqrt(1 - rho**2)
+        cycle = np.empty((self.length + 1, self.num_paths))
+        # The stationary law: each path starts with its own phase and size
+        cycle[0], other = rng.normal(0, self.amplitude, (2, self.num_paths))
+        z = rng.standard_normal((self.length, 2, self.num_paths))
+        for k in range(1, self.length + 1):
+            cycle[k], other = (
+                rho * (np.cos(lam) * cycle[k-1] + np.sin(lam) * other) + shock * z[k-1, 0],
+                rho * (-np.sin(lam) * cycle[k-1] + np.cos(lam) * other) + shock * z[k-1, 1],
+            )
+        self.cycle = self.to_pandas(cycle[1:])
+
+        # Take out the cycle's lift on the mean, so E[S_t] = S_0 exp(mu t)
+        k = np.arange(self.length + 1).reshape(-1, 1)
+        lift = self.amplitude**2 * (1 - rho**k * np.cos(lam * k))
+        log_cycle = cycle - cycle[0] - lift
+        drift = (self.mu - 0.5 * self.sigma**2) * self.delta
+        log_returns = self._noise(matrix, copula) + drift + np.diff(log_cycle, axis=0)
+
+        return self.to_pandas(self.to_prices(log_returns))

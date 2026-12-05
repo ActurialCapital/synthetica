@@ -1,7 +1,9 @@
 import pytest
 import pandas as pd
 import numpy as np
+import pyvinecopulib as pv
 import scipy.stats as stats
+from scipy.stats import levy_stable
 from statsmodels.tsa.stattools import adfuller
 import synthetica as sth
 
@@ -10,14 +12,30 @@ simulators = [
     sth.GeometricBrownianMotion,
     sth.Heston,
     sth.Merton,
-    sth.Poisson,
     sth.LevyStable,
     sth.CIR,
     sth.MeanReverting,
     sth.AutoRegressive,
     sth.NARMA,
-    sth.Seasonal
+    sth.Seasonal,
+    sth.Cyclical
 ]
+
+FAMILIES = [
+    pv.families.gaussian, pv.families.student, pv.families.clayton,
+    pv.families.gumbel, pv.families.frank
+]
+CLAYTON = pv.Bicop(family=pv.families.clayton, parameters=np.array([[3.0]]))
+
+
+@pytest.mark.parametrize("sim", simulators, ids=[s.__name__ for s in simulators])
+def test_seed_reproducible(sim):
+    state = np.random.get_state()[1].copy()
+    a = sim(100, 2, seed=1).transform()
+    pd.testing.assert_frame_equal(a, sim(100, 2, seed=1).transform())
+    assert not a.equals(sim(100, 2, seed=2).transform())
+    # Numpy's global generator is untouched
+    assert np.array_equal(np.random.get_state()[1], state)
 
 
 @pytest.fixture(params=simulators, ids=[sim.__name__ for sim in simulators])
@@ -36,7 +54,7 @@ def simulator_data(request: pytest.FixtureRequest):
         A tuple containing the simulator class and its generated data.
     """
     sim_class = request.param
-    data = sim_class(3000, 10).transform()
+    data = sim_class(3000, 10, seed=0).transform()
     yield sim_class, data
 
 
@@ -118,33 +136,266 @@ def test_merton(simulator_data: tuple):
     assert np.any(z_scores > 3), "Jumps not properly detected"
 
 
-def test_poisson(simulator_data: tuple):
-    """
-    Test for the Poisson simulator.
+def log_returns(prices, start=100.0):
+    """Every step's log return, the first one from `start`."""
+    logs = np.log(np.vstack([np.full(prices.shape[1], start), prices.to_numpy()]))
+    return np.diff(logs, axis=0)
 
-    This test checks for noticeable jumps in the price path, which are 
-    characteristic of a jump (poisson) process.
 
-    Parameters
-    ----------
-    simulator_data : tuple
-        A tuple containing the Jump Process simulator class and its generated 
-        data.
-    """
-    sim_class, data = simulator_data
-    if sim_class.__name__ != 'Poisson':
-        pytest.skip("Skipping non-Poisson tests")
-    # Calculate log returns
-    # Analyze the frequency and magnitude of price changes
-    # Compare these to expected jumps in a typical jump process
-    log_returns = np.log(data / data.shift(1)).dropna()
-    z_scores = np.abs(stats.zscore(log_returns))
-    jump_count = np.sum(z_scores > 3)
-    # Expect at least some jumps
-    assert jump_count.sum() > 0, "Jump characteristics not as expected"
-    expected_lambda = 2 * (1 / 252)
-    assert sim_class().lambda_poisson == expected_lambda, \
-        f"Expected lambda_poisson to be {expected_lambda}"
+def within(sample, expected, k=5):
+    """Sample mean within k standard errors of `expected`."""
+    sample = np.ravel(sample)
+    return abs(sample.mean() - expected) < k * sample.std() / np.sqrt(sample.size)
+
+
+def test_gbm_moments():
+    # Log returns are N((mu - sigma^2 / 2) dt, sigma^2 dt); E[S_T] = S_0 exp(mu T)
+    mu, sigma, dt = 0.1, 0.2, 1 / 252
+    prices = sth.GeometricBrownianMotion(252, 4000, mu=mu, sigma=sigma, seed=1).transform()
+    r = log_returns(prices)
+    assert within(r, (mu - sigma**2 / 2) * dt)
+    assert within((r - r.mean())**2, sigma**2 * dt)
+    assert within(prices.iloc[-1] / 100, np.exp(mu))
+
+
+def test_heston_martingale_and_variance():
+    # E[S_T] = S_0 exp(rf T), and the realised variance follows the variance
+    # process: E[sum r^2] = theta T + (v0 - theta)(1 - exp(-kappa T)) / kappa.
+    # A high vol of vol (nu = 1) makes the variance hit zero often, where a
+    # biased Euler scheme shows (+10% for flooring the variance itself)
+    h = sth.Heston(252, 10_000, nu=1.0, seed=1)
+    prices = h.transform()
+    assert within(prices.iloc[-1] / h.start_value, np.exp(h.rf))
+    T = 252 * h.delta
+    qv = (log_returns(prices, h.start_value)**2).sum(axis=0)
+    assert within(qv, h.theta * T + (h.vol0 - h.theta) * (1 - np.exp(-h.kappa * T)) / h.kappa)
+
+
+def test_merton_moments():
+    # E[S_T] = S_0 exp(mu T) (compensated jumps); per-step variance is
+    # sigma^2 dt + lmbda dt (jump_mu^2 + var), with lmbda per year
+    m = sth.Merton(252, 4000, mu=0.1, sigma=0.2, lmbda=25, jump_mu=-0.02, var=0.02**2, seed=1)
+    prices = m.transform()
+    r = log_returns(prices)
+    assert within(prices.iloc[-1] / 100, np.exp(m.mu))
+    dt = m.delta
+    assert within((r - r.mean())**2, m.sigma**2 * dt + m.lmbda * dt * (m.jump_mu**2 + m.var))
+
+
+def test_levy_scale_and_dependence():
+    # Each path's steps are stable with scale sigma dt^(1/alpha); a matrix sets a
+    # Gaussian copula, so Kendall's tau is 2/pi arcsin(rho)
+    rho = 0.9
+    m = sth.LevyStable(20000, 2, alpha=1.5, beta=0.3, seed=1)
+    r = log_returns(m.transform(matrix=np.array([[1, rho], [rho, 1]])))
+    q = np.array([0.1, 0.25, 0.5, 0.75, 0.9])
+    scale = m.sigma * m.delta ** (1 / m.alpha)
+    expected = levy_stable.ppf(q, m.alpha, m.beta, scale=scale)
+    # Standard error of a sample quantile: sqrt(q (1 - q) / n) / pdf
+    se = np.sqrt(q * (1 - q) / len(r)) / levy_stable.pdf(expected, m.alpha, m.beta, scale=scale)
+    for j in range(2):
+        assert np.all(np.abs(np.quantile(r[:, j], q) - expected) < 5 * se)
+    assert abs(stats.kendalltau(r[:, 0], r[:, 1]).statistic - 2 / np.pi * np.arcsin(rho)) < 0.02
+
+
+def test_ou_half_life_and_variance():
+    # Exact step: x' - mu = (x - mu) exp(-kappa dt) + shock, so a half-life of
+    # h steps gives the lag-1 coefficient 2^(-1/h), and starting at mu the
+    # variance after T is sigma^2 (1 - exp(-2 kappa T)) / (2 kappa)
+    h, dt = 5, 1 / 252
+    kappa = np.log(2) / (h * dt)
+    m = sth.MeanReverting(252, 4000, kappa=kappa, mu=0.5, start_value=0.5, seed=1)
+    x = m.transform().to_numpy() - m.mu
+    slope = (x[1:] * x[:-1]).sum() / (x[:-1]**2).sum()
+    assert abs(slope - 2 ** (-1 / h)) < 5 * np.sqrt((1 - slope**2) / x[:-1].size)
+    T = 252 * dt
+    assert within(x[-1]**2, m.sigma**2 * (1 - np.exp(-2 * kappa * T)) / (2 * kappa))
+    # kappa = 0 is a random walk: each step adds the white noise exactly
+    m = sth.MeanReverting(50, 2, kappa=0.0, start_value=0.5, seed=1)
+    x = np.vstack([np.full(2, 0.5), m.transform().to_numpy()])
+    assert np.allclose(np.diff(x, axis=0), m.white_noise)
+
+
+def test_cir_moments():
+    # E[r_T] = mu + (r0 - mu) e^(-kappa T) and Var[r_T] = r0 s^2 / kappa
+    # (e^(-kappa T) - e^(-2 kappa T)) + mu s^2 / (2 kappa) (1 - e^(-kappa T))^2.
+    # Feller violated (2 kappa mu < s^2): the rate hits zero, where an
+    # unprotected square root turns NaN. An integer start used to make the
+    # whole path integer
+    r0, mu, kappa, s, T = 0, 0.02, 0.5, 0.3, 1.0
+    r = sth.CIR(252, 10_000, start_value=r0, mu=mu, kappa=kappa, sigma=s, seed=1).transform()
+    r_T = r.iloc[-1].to_numpy()
+    e = np.exp(-kappa * T)
+    mean = mu + (r0 - mu) * e
+    assert (r.to_numpy() >= 0).all()
+    assert within(r_T, mean)
+    assert within((r_T - mean)**2, r0 * s**2 / kappa * (e - e**2) + mu * s**2 / (2 * kappa) * (1 - e)**2)
+
+
+@pytest.mark.parametrize("sim", [sth.MeanReverting, sth.CIR])
+def test_level_is_mu(sim):
+    # mu is the level of OU and CIR; a noise mean would move it silently
+    with pytest.raises(ValueError):
+        sim(100, 2, mean=0.05).transform()
+
+
+def test_ar_coefficients():
+    # Least squares on the lags recovers the AR coefficients
+    ar = [0.5, -0.3]
+    x = sth.AutoRegressive(1000, 200, ar=ar, seed=1).transform().to_numpy()
+    lags = np.stack([x[1:-1], x[:-2]], axis=-1).reshape(-1, 2)
+    coef = np.linalg.lstsq(lags, x[2:].ravel())[0]
+    # Standard error ~ 1 / sqrt(n); 0.01 is about 5 of them here
+    assert np.allclose(coef, ar, atol=0.01)
+
+
+def test_narma_inputs():
+    # With a = [0, 0, 1, 0], y(k+1) = u(k-n+1) u(k): two outputs n-1 steps
+    # apart share one input, so their correlation is exactly 3/7 for uniform
+    # inputs, and outputs n steps apart share none. With n = 1, y(k+1) = u(k)^2
+    # is increasing in u(k), so a matrix's Gaussian copula on the inputs shows
+    # in the outputs: Kendall's tau = 2/pi arcsin(rho)
+    n = 10
+    y = sth.NARMA(2000, 50, n=n, a=[0, 0, 1, 0], seed=1).transform().to_numpy()
+    y = y - y.mean()
+    acf = lambda lag: (y[lag:] * y[:-lag]).sum() / (y**2).sum()
+    assert abs(acf(n - 1) - 3 / 7) < 0.02
+    assert abs(acf(n)) < 0.02
+    rho = 0.8
+    y = sth.NARMA(5000, 2, n=1, a=[0, 0, 1, 0], seed=1).transform(matrix=np.array([[1, rho], [rho, 1]]))
+    assert abs(stats.kendalltau(y.iloc[:, 0], y.iloc[:, 1]).statistic - 2 / np.pi * np.arcsin(rho)) < 0.02
+    # Each path is still a NARMA path, u^2 with u in [0, 0.5]; mixing the
+    # output levels instead would leave that range
+    assert ((y >= 0) & (y <= 0.25)).all(axis=None)
+
+
+def test_narma_stays_finite():
+    # NARMA-10 has an unstable balance point near y = 1.02: runs of large inputs
+    # push 4.5% of 10,000-step paths over it, to infinity. 'redraw' (default)
+    # reruns those paths with new inputs; with a matrix the paths are tied, so
+    # all of them are redrawn
+    rho = 0.5
+    matrix = np.full((30, 30), rho) + (1 - rho) * np.eye(30)
+    # A copula ties the paths too: a 30-path vine of Clayton pairs
+    vine = pv.Vinecop.from_structure(
+        structure=pv.DVineStructure(order=list(range(1, 31)), trunc_lvl=1),
+        pair_copulas=[[CLAYTON] * 29],
+    )
+    for y in (
+        sth.NARMA(10_000, 200, seed=1).transform(),
+        sth.NARMA(10_000, 30, seed=1).transform(matrix=matrix),
+        sth.NARMA(10_000, 30, seed=1).transform(copula=vine),
+    ):
+        assert np.isfinite(y.to_numpy()).all()
+    # 'tanh' squashes every step into (-1, 1)
+    y = sth.NARMA(10_000, 200, stabilize='tanh', seed=1).transform()
+    assert (np.abs(y.to_numpy()) < 1).all()
+
+
+def test_seasonal_mean():
+    # The season moves the mean the same way on every path:
+    # E[S_t] = S_0 exp(mu t + amplitude (cos(2 pi omega (t - peak)) - cos(2 pi omega peak)))
+    m = sth.Seasonal(252, 20_000, mu=0.05, sigma=0.2, amplitude=0.15, omega=2, peak=0.1, seed=1)
+    s = m.transform().to_numpy() / 100
+    for k in (21, 63, 126, 189, 252):
+        t = k * m.delta
+        season = np.cos(2 * np.pi * m.omega * (t - m.peak)) - np.cos(2 * np.pi * m.omega * m.peak)
+        assert within(s[k - 1], np.exp(m.mu * t + m.amplitude * season))
+
+
+def test_cyclical_cycle_and_mean():
+    # Harvey's (1989) cycle has standard deviation `amplitude` and autocorrelation
+    # rho^k cos(lambda k), with rho = 2^(-delta / halflife) and lambda = 2 pi delta /
+    # period; its lift on the mean is taken out, so E[S_t] = S_0 exp(mu t). Over 20
+    # seeds the std is within 0.7% and the autocorrelations within 0.009 (one sd)
+    m = sth.Cyclical(1260, 2000, mu=0.05, sigma=0.2, amplitude=0.25, period=2.0, halflife=1.5, seed=1)
+    s = m.transform().to_numpy() / 100
+    c = m.cycle.to_numpy()
+    assert abs(c.std() / m.amplitude - 1) < 0.035
+    rho, lam = 0.5 ** (m.delta / m.halflife), 2 * np.pi * m.delta / m.period
+    for lag in (63, 252, 504):
+        acf = (c[lag:] * c[:-lag]).mean() / c.var()
+        assert abs(acf - rho**lag * np.cos(lam * lag)) < 0.05
+    for k in (252, 1260):
+        assert within(s[k - 1], np.exp(m.mu * k * m.delta))
+
+
+@pytest.mark.parametrize("family, theta", [(pv.families.clayton, 3.0), (pv.families.gumbel, 2.5)])
+def test_copula_recovery(family, theta):
+    # A known copula in, the same family and parameter out: GBM log returns are
+    # increasing in their innovations, so their ranks are the copula's draws.
+    # Clayton (lower tail) and Gumbel (upper tail) have the tail dependence a
+    # Cholesky matrix (Gaussian copula) cannot give
+    copula = pv.Bicop(family=family, parameters=np.array([[theta]]))
+    r = log_returns(sth.GeometricBrownianMotion(5000, 2, seed=1).transform(copula=copula))
+    fit = pv.Bicop.from_data(pv.to_pseudo_obs(r), controls=pv.FitControlsBicop(family_set=FAMILIES))
+    assert fit.family == family
+    # theta's sd over seeds is 0.05 (Clayton) and 0.03 (Gumbel)
+    assert np.isclose(fit.parameters.item(), theta, rtol=0.08)
+
+
+def test_copula_own_innovations():
+    # Heston, Levy and NARMA draw their own innovations and take the copula's:
+    # Kendall's tau of the outputs matches the copula's. Levy's returns are its
+    # stable draws ranked by the copula; NARMA with n = 1 and a = [0, 0, 1, 0]
+    # is u^2; Heston's returns divided by their volatility are its price
+    # shocks (the steps where the variance hit zero carry no shock)
+    h = sth.Heston(5000, 2, seed=1)
+    r = log_returns(h.transform(copula=CLAYTON), h.start_value)
+    v = h.variance.to_numpy()
+    live = (v > 0).all(axis=1)
+    outputs = [
+        log_returns(sth.LevyStable(5000, 2, seed=1).transform(copula=CLAYTON)),
+        sth.NARMA(5000, 2, n=1, a=[0, 0, 1, 0], seed=1).transform(copula=CLAYTON).to_numpy(),
+        (r[live] - (h.rf - v[live] / 2) * h.delta) / np.sqrt(v[live] * h.delta),
+    ]
+    for x in outputs:
+        # tau's sd over seeds is 0.006
+        assert abs(stats.kendalltau(x[:, 0], x[:, 1]).statistic - CLAYTON.tau) < 0.03
+
+
+def test_copula_columns_map_to_paths():
+    # An uneven vine: Clayton(5) ties paths 1 and 2 (tau 0.714), Clayton(0.3)
+    # paths 2 and 3 (tau 0.130); swapped columns would swap the two taus
+    strong = pv.Bicop(family=pv.families.clayton, parameters=np.array([[5.0]]))
+    weak = pv.Bicop(family=pv.families.clayton, parameters=np.array([[0.3]]))
+    vine = pv.Vinecop.from_structure(
+        structure=pv.DVineStructure(order=[1, 2, 3]), pair_copulas=[[strong, weak], [pv.Bicop()]]
+    )
+    r = log_returns(sth.GeometricBrownianMotion(5000, 3, seed=1).transform(copula=vine))
+    tau = lambda i, j: stats.kendalltau(r[:, i], r[:, j]).statistic
+    assert abs(tau(0, 1) - strong.tau) < 0.03
+    assert abs(tau(1, 2) - weak.tau) < 0.03
+
+
+def test_copula_any_object():
+    # Any object with sample(n, seeds) is a copula; its draws must stay strictly
+    # inside (0, 1), since 0 or 1 would become an infinite shock
+    class Fixed:
+        def __init__(self, u):
+            self.u = u
+
+        def sample(self, n, seeds):
+            return self.u
+
+    model = sth.GeometricBrownianMotion(10, 2, seed=1)
+    assert np.isfinite(model.transform(copula=Fixed(np.full((10, 2), 0.5))).to_numpy()).all()
+    for u in (np.zeros((10, 2)), np.ones((10, 2))):
+        with pytest.raises(ValueError):
+            model.transform(copula=Fixed(u))
+
+
+@pytest.mark.parametrize("sim", simulators, ids=[s.__name__ for s in simulators])
+def test_copula_plumbing(sim):
+    # Every model takes the copula, reproducibly; a matrix and a copula
+    # together, or a copula without one dimension per path, raise
+    a = sim(100, 2, seed=1).transform(copula=CLAYTON)
+    pd.testing.assert_frame_equal(a, sim(100, 2, seed=1).transform(copula=CLAYTON))
+    assert not a.equals(sim(100, 2, seed=1).transform())
+    with pytest.raises(ValueError):
+        sim(100, 2, seed=1).transform(matrix=np.eye(2), copula=CLAYTON)
+    with pytest.raises(ValueError):
+        sim(100, 3, seed=1).transform(copula=CLAYTON)
 
 
 def test_mean_reverting(simulator_data: tuple):

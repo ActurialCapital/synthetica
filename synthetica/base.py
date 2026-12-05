@@ -3,6 +3,7 @@ from typing import Iterable, Optional
 from functools import cached_property
 import numpy as np
 import pandas as pd
+from scipy.stats import norm
 from datetime import datetime, timedelta
 import synthetica as sth
 
@@ -99,7 +100,7 @@ class BaseSynthetic(ABC):
         np.ndarray
             White noise (Wiener process) paths.
         """
-        return np.random.normal(
+        return self._rng().normal(
             loc=self.mean,
             scale=np.sqrt(self.delta) * self.sigma,
             size=(self.length, self.num_paths)
@@ -107,17 +108,24 @@ class BaseSynthetic(ABC):
 
     @property
     def seed(self) -> int:
-        if self._seed is not None:
-            np.random.seed(self._seed)
         return self._seed
 
     @seed.setter
     @sth.callback('white_noise')
-    def seed(self, value: int) -> float:
+    def seed(self, value: int) -> None:
         """Random seed value update"""
         self._seed = value
-        if self._seed is not None:
-            np.random.seed(self._seed)
+
+    def _rng(self, stream: int = 0) -> np.random.Generator:
+        """
+        Random generator for one stream of draws, built from `seed`.
+
+        The same seed and stream always give the same numbers; different
+        streams are independent. Numpy's global generator is never touched.
+        """
+        return np.random.default_rng(
+            np.random.SeedSequence(self._seed, spawn_key=(stream,))
+        )
 
     @property
     def mean(self) -> float:
@@ -155,46 +163,6 @@ class BaseSynthetic(ABC):
         if value != self._sigma:
             self._sigma = value
 
-    @cached_property
-    def red_noise(self) -> np.ndarray:
-        """
-        Generate red noise (correlated noise).
-
-        Note
-        ----
-        Red noise has zero mean, constant variance, and is serially correlated 
-        in time, such that the lag-1 autocorrelation between two successive 
-        time samples has correlation coefficient 0 < r < 1. Red noise has a
-        power spectrum weighted toward low frequencies, but has no single 
-        preferred period.
-
-        Returns
-        -------
-        np.ndarray
-            Red noise paths.
-        """
-        if not hasattr(self, 'tau'):
-            raise AttributeError(f"{self} does not integrate red noise.")
-
-        # Initialize the red noise array
-        red_noise = np.zeros((self.length, self.num_paths))
-        previous_value = None
-
-        for i, noise in enumerate(self.white_noise):
-            time_diff = self.delta  # Assuming constant time intervals
-
-            if previous_value is None:
-                previous_value = noise
-            else:
-                red_noise[i] = (
-                    (self.tau / (self.tau + time_diff)) *
-                    (time_diff * noise + previous_value)
-                )
-
-            previous_value = red_noise[i]
-
-        return red_noise
-
     # #### Cholesky #### #
 
     @staticmethod
@@ -217,12 +185,49 @@ class BaseSynthetic(ABC):
         try:
             decomposition = np.linalg.cholesky(matrix)
 
-        except:
+        except np.linalg.LinAlgError:
             updated_matrix = sth.nearest_positive_definite(matrix)
             decomposition = np.linalg.cholesky(updated_matrix)
 
         # return (decomposition @ rvs.T).T
         return np.matmul(decomposition, rvs.T).T
+
+    def _copula_uniforms(self, copula, n: int, rng: np.random.Generator, matrix=None) -> np.ndarray:
+        """
+        n draws from `copula`, one column per path, seeded from `rng`.
+
+        Any object works if `copula.sample(n, seeds)` returns an (n, num_paths)
+        array strictly inside (0, 1): a pyvinecopulib Bicop or Vinecop as is,
+        or a small wrapper around another library or around data.
+        """
+        if matrix is not None:
+            raise ValueError("Pass a matrix or a copula, not both.")
+        u = copula.sample(n, seeds=rng.integers(2**31, size=4).tolist())
+        if u.shape[1] != self.num_paths:
+            raise ValueError(
+                f"The copula has {u.shape[1]} dimensions; it needs one per "
+                f"path ({self.num_paths})."
+            )
+        # 0 or 1 would become an infinite shock, and a price of 0 or infinity
+        if not ((u > 0) & (u < 1)).all():
+            raise ValueError("A copula must return values strictly between 0 and 1.")
+        return u
+
+    def _noise(self, matrix: np.ndarray | pd.DataFrame = None, copula=None) -> np.ndarray:
+        """
+        White noise, dependent across paths through a correlation `matrix` 
+        (Cholesky) or a pyvinecopulib `copula`, when given.
+
+        Cholesky mixes the zero-mean part only, so each path keeps `mean`. 
+        A copula's draws become normal innovations (inverse normal CDF), so 
+        the paths share its dependence, tails included.
+        """
+        if copula is not None:
+            z = norm.ppf(self._copula_uniforms(copula, self.length, self._rng(2), matrix))
+            return self.mean + np.sqrt(self.delta) * self.sigma * z
+        if matrix is None:
+            return self.white_noise
+        return self.mean + self.cholesky_transform(self.white_noise - self.mean, matrix)
 
     def create_corr_returns(self, matrix: np.ndarray | pd.DataFrame) -> pd.Series | pd.DataFrame:
         """
@@ -239,25 +244,13 @@ class BaseSynthetic(ABC):
         pd.Series or pd.DataFrame:
             Data representing correlated log returns.
         """
-        self.seed  # Regenerate seed
-
         # Construct uncorrelated paths to convert into correlated paths
-        rvs = np.random.normal(
+        rvs = self._rng(1).normal(
             loc=0,
             scale=np.sqrt(self.delta) * self.sigma,
-            size=(self.length + 1, self.num_paths)
+            size=(self.length, self.num_paths)
         )
-        rvs_matrix = np.matrix(rvs)
-
-        correlated_matrix = self.cholesky_transform(rvs_matrix, matrix)
-
-        extracted_paths = [[] for _ in range(1, self.num_paths + 1)]
-        for j in range(0, len(correlated_matrix) * self.num_paths - self.num_paths, self.num_paths):
-            for i in range(self.num_paths):
-                extracted_paths[i].append(correlated_matrix.item(j + i))
-
-        output = np.array(extracted_paths).T
-        return self.to_pandas(output)
+        return self.to_pandas(self.cholesky_transform(rvs, matrix))
 
     # #### Converter #### #
 

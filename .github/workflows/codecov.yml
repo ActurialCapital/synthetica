@@ -11,18 +11,13 @@ jobs:
       PYTHON: '3.11'
     steps:
     - uses: actions/checkout@main
-    - name: Setup Python
-      uses: actions/setup-python@main
+    - name: Setup uv
+      uses: astral-sh/setup-uv@v10.4.2
       with:
-        python-version: 3.11
-    - name: Install dependencies
-      run: |
-        pip install -r requirements.txt
-        pip install pytest
-        pip install pytest-cov
+        python-version: '3.11'
     - name: Generate coverage report
       run: |
-        pytest --cov=./ --cov-report=xml:coverage/coverage.xml
+        uv run --locked pytest --cov=./ --cov-report=xml:coverage/coverage.xml
     - name: Upload coverage to Codecov
       uses: codecov/codecov-action@v4
       with:

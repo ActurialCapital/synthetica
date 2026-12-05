@@ -320,6 +320,22 @@ def test_cyclical_cycle_and_mean():
         assert within(s[k - 1], np.exp(m.mu * k * m.delta))
 
 
+def test_cyclical_own_stream():
+    # The cycle draws from its own stream (3), so with one seed its steps are
+    # unrelated to another model's draws at every lag. On stream 1 a cycle step
+    # was Heston's next price shock (correlation -0.9); here at most 0.03
+    m = sth.Cyclical(5000, 2, seed=1)
+    m.transform()
+    cycle = np.diff(m.cycle.to_numpy(), axis=0)
+    h = sth.Heston(5000, 2, seed=1)
+    r = log_returns(h.transform(), h.start_value)
+    v = h.variance.to_numpy()
+    z = np.divide(r - (h.rf - v / 2) * h.delta, np.sqrt(v * h.delta), out=np.zeros_like(r), where=v > 0)
+    for lag in range(-3, 4):
+        for p in range(2):
+            assert abs(np.corrcoef(cycle[:, p], np.roll(z[1:, p], lag))[0, 1]) < 0.1
+
+
 @pytest.mark.parametrize("family, theta", [(pv.families.clayton, 3.0), (pv.families.gumbel, 2.5)])
 def test_copula_recovery(family, theta):
     # A known copula in, the same family and parameter out: GBM log returns are

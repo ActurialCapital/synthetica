@@ -4,7 +4,7 @@ from functools import cached_property
 import numpy as np
 import pandas as pd
 from scipy.stats import norm
-from datetime import datetime, timedelta
+from datetime import datetime
 import synthetica as sth
 
 
@@ -67,10 +67,8 @@ class BaseSynthetic(ABC):
         if isinstance(self._length, pd.DatetimeIndex):
             return self._length
         else:
-            # Calculate the nt ago from today
-            end_date = datetime.now().date()
-            start_date = end_date - timedelta(days=self._length - 1)
-            return pd.date_range(start=start_date, end=end_date, freq=self.freq)
+            # `length` dates at `freq`, the last one today (or the last before it)
+            return pd.date_range(end=datetime.now().date(), periods=self._length, freq=self.freq)
 
     @property
     def length(self) -> int:

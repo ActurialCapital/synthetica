@@ -1260,7 +1260,7 @@ class Cyclical(BaseSynthetic):
         pd.Series | pd.DataFrame
             Prices starting one step after 100.
         """
-        rng = self._rng(1)
+        rng = self._rng(3)  # the cycle's own stream: on stream 1 a cycle step was Heston's next price shock
         lam = 2 * np.pi * self.delta / self.period
         rho = 0.5 ** (self.delta / self.halflife)
         shock = self.amplitude * np.sqrt(1 - rho**2)

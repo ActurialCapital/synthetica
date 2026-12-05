@@ -66,6 +66,14 @@ def test_datetime_index():
     assert_index_equal(simulated.index, index)
 
 
+@pytest.mark.parametrize("freq", ['D', 'B', 'h', 'W'])
+def test_integer_length(freq):
+    # An integer length gives that many dates at `freq`, the last by today
+    # (before the fix: 71 rows for 'B', 2377 for 'h', 14 for 'W')
+    idx = Model(length=100, freq=freq).index
+    assert len(idx) == 100 and idx[-1] <= pd.Timestamp.today()
+
+
 @pytest.mark.parametrize("random_seed", [123, 234, 495, 221, 330, 23, 982])
 def test_cholesky_transform(random_seed):
     model = Model(

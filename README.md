@@ -17,8 +17,8 @@ it against its closed form.
 
 **Contents:** [Installation](#installation) · [Quick start](#quick-start) ·
 [How it works](#how-it-works) · [Models](#models) · [Dependence across paths](#dependence-across-paths) ·
-[Reproducibility](#reproducibility) · [Testing](#testing) · [What's new in 0.2.0](#whats-new-in-020) ·
-[Contributing](#contributing) · [License](#license)
+[Reproducibility](#reproducibility) · [Testing](#testing) · [Contributing](#contributing) ·
+[License](#license)
 
 ## Installation
 
@@ -66,6 +66,7 @@ flowchart TD
     seed --> s0["stream 0: white noise<br/>cached in model.white_noise"]
     seed --> s2["stream 2: copula draws"]
     seed --> s1["stream 1: the model's own draws<br/>jumps, variance shocks,<br/>stable draws, inputs"]
+    seed --> s3["stream 3: Cyclical's cycle"]
     s0 -- "default" --> ind["independent shocks"]
     s0 -- "matrix=" --> chol["Cholesky factor:<br/>Gaussian dependence"]
     s2 -- "copula=" --> cop["any copula: its sample(n, seeds),<br/>then the inverse normal CDF"]
@@ -73,15 +74,16 @@ flowchart TD
     chol --> step
     cop --> step
     s1 --> step
+    s3 --> step
     step --> out["prices from 100, or levels"]
     out --> pdx["pandas Series or DataFrame<br/>indexed by dates"]
 ```
 
-Every random number comes from `seed`, split into three independent numpy streams, so the draws of
+Every random number comes from `seed`, split into four independent numpy streams, so the draws of
 one stream never shift another's. Stream 0 is the white noise, normal with mean `mean` and standard
 deviation `sigma * sqrt(delta)`, drawn once and cached in `model.white_noise`; stream 1 holds each
-model's own draws (Merton's jumps, Heston's shocks, the stable draws, NARMA's inputs, Cyclical's
-cycles); stream 2 feeds a copula. Across paths the noise is independent by default;
+model's own draws (Merton's jumps, Heston's shocks, the stable draws, NARMA's inputs); stream 2
+feeds a copula; stream 3 drives Cyclical's cycle. Across paths the noise is independent by default;
 `matrix` mixes it with its Cholesky factor (around `mean`, so each path keeps its mean and scale),
 and `copula` replaces it with the copula's draws, mapped through the inverse normal CDF to the same
 mean and scale. Each model then runs its own step on that noise: `GeometricBrownianMotion`,
@@ -814,10 +816,10 @@ into an infinite shock, and the price into 0 or infinity.
   and synthetica does not change your own `np.random` draws.
 - `seed=None` draws fresh numbers, so each new model differs. One model caches its white noise in
   `model.white_noise`, so calling `transform()` on it again repeats that noise, while its stream 1
-  and 2 draws (jumps, copula draws, ...) are new on each call. Setting `seed`, `mean`, `delta` or
+  to 3 draws (jumps, copula draws, cycles, ...) are new on each call. Setting `seed`, `mean`, `delta` or
   `sigma` on the model clears the cache.
-- The dates are not seeded: an integer `length` gives daily dates that end today. Pass a
-  `pd.DatetimeIndex` as `length` to fix them as well.
+- The dates are not seeded: an integer `length` gives that many dates at `freq` (daily by default),
+  ending today. Pass a `pd.DatetimeIndex` as `length` to fix them as well.
 - Two models built with the same seed share the same noise. `GeometricBrownianMotion(seed=1)` and
   `MeanReverting(seed=1)` get the same white noise, so their shocks are perfectly correlated. Give
   legs that should be independent different seeds, or simulate them as paths of one model.
@@ -841,51 +843,16 @@ The dev dependencies (pytest, statsmodels, pyvinecopulib) come with `uv sync`.
 | `AutoRegressive` | Least squares on the lags recovers the coefficients. |
 | `NARMA` | Inputs are wired right (autocorrelation 3/7 at lag n − 1, 0 at lag n); a matrix ties the inputs, not the outputs; paths stay finite with `'redraw'` (also with a matrix or a copula) and inside (−1, 1) with `'tanh'`. |
 | `Seasonal` | The mean price matches S₀e^(μt) times the seasonal factor at five dates through the cycle. |
-| `Cyclical` | The cycle has standard deviation `amplitude` and autocorrelation ρᵏcos(λk); E[S_t] = S₀e^(μt). |
+| `Cyclical` | The cycle has standard deviation `amplitude` and autocorrelation ρᵏcos(λk); E[S_t] = S₀e^(μt); its cycle shares no random numbers with the other models (lead-lag check against Heston). |
 | Seeds (every model) | Same seed, same output; another seed, another output; numpy's global generator untouched; right type and shape for many sizes. |
 | Copula recovery | A Clayton (θ = 3) or Gumbel (θ = 2.5) copula fitted back from GBM returns: same family, θ within 8%. |
 | Copula, own innovations | `Heston`, `LevyStable` and `NARMA` outputs carry the copula's Kendall's τ. |
 | Copula column order | An uneven 3-path vine puts each pair's τ on the right paths. |
 | Copula plumbing | Every model takes a copula reproducibly; `matrix` with `copula`, or a copula of the wrong dimension, raises. |
-| Noise (`tests/test_base.py`) | `matrix` keeps each path's mean and scale and sets the correlation; a matrix that is not positive definite is repaired; the white noise cache and its setters; dates pass through. |
+| Noise (`tests/test_base.py`) | `matrix` keeps each path's mean and scale and sets the correlation; a matrix that is not positive definite is repaired; the white noise cache and its setters; dates pass through, and an integer `length` gives that many dates at any `freq`. |
 
 Tolerances are about 5 standard errors of the estimate (or 5 standard deviations over seeds), so a
 correct model passes for almost any seed, and each test was checked to fail on the bug it guards.
-
-## What's new in 0.2.0
-
-Breaking changes:
-
-- **Seeds work.** `seed=` gives the same output on every run, and numpy's global generator is
-  untouched. Seeded outputs differ from 0.1.x.
-- **`Merton`** was rewritten: `mu` is the drift (E[S_T] = S₀e^(μT), the jumps are compensated),
-  `var` is the jump variance, the new `jump_mu` is the mean jump, and `lmbda` counts jumps per year.
-- **`Poisson`** is removed: it was the Merton model with a rate that ignored `lmbda`.
-- **`MeanReverting` and `CIR`** reject a nonzero `mean`: `mu` sets their level.
-- **`Seasonal`** is a GBM around a fixed season (`amplitude`, `omega`, `peak`); its output used
-  to be noise only.
-- The `examples/` folder is gone: the examples are in this README.
-
-Fixes:
-
-- `Heston`: full truncation of the variance (Lord et al., 2010); the old scheme overstated the
-  variance by up to 10% at daily steps.
-- `LevyStable`: a step's scale is σΔ^(1/α), and dependence keeps each path exactly stable (rank
-  reordering instead of Cholesky on stable draws).
-- `MeanReverting`: exact step, so a half-life of h steps is exact; κ = 0 is a random walk.
-- `CIR`: no NaN when the rate reaches zero, and an integer `start_value` no longer freezes the path.
-- `NARMA`: `a=` is used, the input index follows the formula, and the first steps have a history.
-- A Cholesky `matrix` keeps each path's `mean`.
-- `from synthetica import *` works again (`AR` is exported).
-
-New:
-
-- `Cyclical`: a GBM around random cycles of variable length (Harvey's stochastic cycle), with
-  the cycle in `cycle`.
-- `copula=` on every `transform` (see [Dependence across paths](#dependence-across-paths)).
-- `Heston.variance`: the variance behind each step, to get the shocks back.
-- `NARMA(stabilize=...)`: `'redraw'` (default) or `'tanh'`.
-- Packaging with uv; numpy 2 and pandas 3 work.
 
 ## Contributing
 

@@ -659,11 +659,34 @@ def test_cointegrate_null_and_spreads():
     (3, dict(weights=[1, -1, 0]), TypeError),
     (3, dict(level=0.1), TypeError),
     (3, dict(fixed=[0]), TypeError),
+    (3, dict(cointegrate=20, level=np.nan), ValueError),
+    (3, dict(cointegrate=20, level=True), TypeError),
+    (3, dict(cointegrate=np.bool_(True)), TypeError),
 ], ids=["one-path", "zero", "nan", "columns", "dependent", "all-fixed", "bool", "bool-ohlc",
-        "weights-alone", "level-alone", "fixed-alone"])
+        "weights-alone", "level-alone", "fixed-alone", "level-nan", "bool-level", "numpy-bool"])
 def test_cointegrate_rejects(paths, kw, error):
     with pytest.raises(error):
         sth.GeometricBrownianMotion(100, paths, seed=1).transform(**kw)
+
+
+def test_cointegrate_prices_and_shapes():
+    # A price of 0 or infinity has no log, so cointegrate refuses it (LevyStable
+    # can underflow to 0) rather than spreading NaN to the other legs; a 1-D
+    # half-life is ambiguous when there are as many rows as spreads, while the
+    # 2-D forms say which is meant
+    with pytest.raises(ValueError):
+        sth.LevyStable(3000, 2, alpha=0.6, sigma=1.5, seed=0).transform(cointegrate=20)
+    legs = sth.GeometricBrownianMotion(2, 3, seed=1).transform()
+    with pytest.raises(ValueError):
+        sth.cointegrate(legs, [5.0, 50.0], level=0.1)
+    per_spread, _ = sth.cointegrate(legs, np.array([[5.0, 50.0]]), level=0.1)
+    per_row, _ = sth.cointegrate(legs, np.array([[5.0], [50.0]]), level=0.1)
+    assert not per_spread.equals(per_row)
+
+
+def test_price_arguments_keyword_only():
+    with pytest.raises(TypeError):
+        sth.GeometricBrownianMotion(100, 2, seed=1).transform(None, None, 20)
 
 
 @pytest.mark.parametrize("sim", [sth.MeanReverting, sth.CIR, sth.AutoRegressive, sth.NARMA])

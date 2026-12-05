@@ -1133,8 +1133,9 @@ moving level, a basket with a fixed leg and two pairs with their own half-lives,
 AR(1) above to 1e-12, and the fixed and free legs are unchanged; with the default weights all 10
 pairs of 5 legs are; changing a leg or the level from row t on leaves every correction up to row t
 unchanged; `cointegrate=np.inf` returns the model's own output bit for bit; `spreads` never holds
-a previous call's spreads; booleans, and `weights`, `level` or `fixed` without `cointegrate`, raise;
-and the level models refuse it.
+a previous call's spreads; booleans, `weights`, `level` or `fixed` without `cointegrate`, prices of
+0 or infinity, a non-finite level and a 1-D shape that could mean either rows or spreads raise; and
+the level models refuse it.
 
 ## OHLC bars
 
@@ -1254,7 +1255,7 @@ The dev dependencies (pytest, statsmodels, pyvinecopulib) come with `uv sync`.
 | Copula, own innovations | `Heston`, `LevyStable` and `NARMA` outputs carry the copula's Kendall's τ. |
 | Copula column order | An uneven 3-path vine puts each pair's τ on the right paths. |
 | Copula plumbing | Every model takes a copula reproducibly; `matrix` with `copula`, or a copula of the wrong dimension, raises. |
-| `cointegrate` | Every spread is an exact AR(1) with φ = 2^(−1/h), driven by its own shock in the model's output (a pair with a hedge ratio, a break, a late start, a moving level, a basket with a fixed leg, two pairs with their own half-lives); with the default weights all 10 pairs of 5 legs are; the correction at t uses the spreads and the level up to t − 1; `cointegrate=np.inf` returns the model's output; `spreads` is reset on each call; bad inputs raise; the level models refuse it. |
+| `cointegrate` | Every spread is an exact AR(1) with φ = 2^(−1/h), driven by its own shock in the model's output (a pair with a hedge ratio, a break, a late start, a moving level, a basket with a fixed leg, two pairs with their own half-lives); with the default weights all 10 pairs of 5 legs are; the correction at t uses the spreads and the level up to t − 1; `cointegrate=np.inf` returns the model's output; `spreads` is reset on each call; bad inputs raise (booleans, prices of 0 or infinity, a non-finite level, an ambiguous 1-D shape, positional use); the level models refuse it. |
 | `ohlc` | The overnight move does not predict the open-to-close move and holds the `ohlc` share (GBM, Heston, Cyclical, Merton, Bates, a cointegrated pair, a moving level); Parkinson's range matches the session's variance; high and low hold open and close; with a matrix the legs' overnight moves correlate at ρ; LevyStable, `ohlc=1` and booleans are refused. |
 | Noise (`tests/test_base.py`) | `matrix` keeps each path's mean and scale and sets the correlation; a matrix that is not positive definite is repaired; the white noise cache and its setters; dates pass through, and an integer `length` gives that many dates at any `freq`. |
 

@@ -45,7 +45,7 @@ def _price_transform(transform):
     """
     def wrapper(self, matrix=None, copula=None, *, cointegrate=None, weights=None, level=None, fixed=(),
                 ohlc=None):
-        for name, value in (("cointegrate", cointegrate), ("ohlc", ohlc)):
+        for name, value in (("cointegrate", cointegrate), ("level", level), ("ohlc", ohlc)):
             if isinstance(value, (bool, np.bool_)):
                 raise TypeError(f"{name} takes a number, not {value!r}.")
         if cointegrate is None and (weights is not None or level is not None or len(fixed)):
@@ -1582,36 +1582,34 @@ def _bars(m, prices, matrix, copula, overnight, slices=8):
     night = jumps * k / n + np.sqrt(jump_var * k * (count - k) / n) * rng.standard_normal(shape)
     day = jumps - night
 
-    # A Brownian bridge in each step's variance-time, from the previous close
-    # to this close less its jumps: at the open, then at the ends of the
-    # session's slices
+    # Walk a Brownian bridge in each step's variance-time, from the previous
+    # close to this close less its jumps: the open, then the end of each
+    # session slice, keeping only the running high and low
     c1 = np.log(prices.to_numpy(dtype=float)).reshape(shape)
     c0 = np.vstack([np.full((1, m.num_paths), np.log(getattr(m, 'start_value', 100.0))), c1[:-1]])
-    times = np.r_[0.0, overnight + (1 - overnight) * np.arange(slices + 1) / slices]
-    x = np.empty(shape + (len(times),))
-    x[..., 0], end = c0, c1 - jumps
-    for i in range(1, len(times) - 1):
-        p, t = times[i - 1], times[i]
-        x[..., i] = (
-            x[..., i - 1] + (t - p) / (1 - p) * (end - x[..., i - 1])
-            + np.sqrt((t - p) * (1 - t) / (1 - p) * var) * z[:, i - 1]
+    end = c1 - jumps
+    after = 1 + rng.integers(0, slices, shape)  # the slice whose end the session's jumps land on
+    tau = (1 - overnight) / slices * var  # each slice's variance-time
+    x, p = c0, 0.0
+    for i in range(slices + 1):
+        t = overnight + (1 - overnight) * i / slices
+        x = end if i == slices else (
+            x + (t - p) / (1 - p) * (end - x) + np.sqrt((t - p) * (1 - t) / (1 - p) * var) * z[:, i]
         )
-    x[..., -1] = end
-    # The overnight jumps before the open, the session's at one random slice end
-    after = 2 + rng.integers(0, slices, shape)
-    point = np.arange(len(times))
-    x += night[..., None] * (point >= 1) + day[..., None] * (point >= after[..., None])
-
-    # Exact high and low of a Brownian bridge over each slice, from its ends
-    a, b = x[..., 1:-1], x[..., 2:]
-    tau = (1 - overnight) / slices * var[..., None]
-    high = (a + b + np.sqrt((b - a)**2 - 2 * tau * np.log(rng.random(a.shape)))) / 2
-    low = (a + b - np.sqrt((b - a)**2 - 2 * tau * np.log(rng.random(a.shape)))) / 2
-    o, c = np.exp(x[..., 1]), prices.to_numpy(dtype=float).reshape(shape)
+        point = x + night + day * (i >= after)  # the overnight jumps before the open
+        if i == 0:
+            opened = high = low = point
+        else:
+            # Exact high and low of a Brownian bridge over the slice, from its ends
+            a, b = previous, point
+            high = np.maximum(high, (a + b + np.sqrt((b - a)**2 - 2 * tau * np.log(rng.random(shape)))) / 2)
+            low = np.minimum(low, (a + b - np.sqrt((b - a)**2 - 2 * tau * np.log(rng.random(shape)))) / 2)
+        previous, p = point, t
+    o, c = np.exp(opened), prices.to_numpy(dtype=float).reshape(shape)
     # The high and low hold the open and close; this makes it exact after rounding
     bars = dict(
         Open=o,
-        High=np.maximum(np.exp(high.max(-1)), np.maximum(o, c)),
-        Low=np.minimum(np.exp(low.min(-1)), np.minimum(o, c)),
+        High=np.maximum(np.exp(high), np.maximum(o, c)),
+        Low=np.minimum(np.exp(low), np.minimum(o, c)),
     )
     return pd.concat({**{f: m.to_pandas(v) for f, v in bars.items()}, 'Close': prices}, axis=1)

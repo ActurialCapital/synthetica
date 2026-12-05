@@ -142,9 +142,12 @@ def cointegrate(legs, halflife, weights=None, level=None, fixed=()):
         The legs, made cointegrated (the first row unchanged), and the spreads
         behind each row.
     """
-    logs = np.log(legs.to_numpy(dtype=float))
-    if logs.ndim != 2 or logs.shape[1] < 2:
+    prices = legs.to_numpy(dtype=float)
+    if prices.ndim != 2 or prices.shape[1] < 2:
         raise ValueError("cointegrate needs two or more paths.")
+    if not (np.isfinite(prices) & (prices > 0)).all():
+        raise ValueError("cointegrate needs finite, positive prices: a price of 0 or infinity has no log.")
+    logs = np.log(prices)
     n = logs.shape[1]
     # Default: every leg against the first, so the legs share one trend
     w = (
@@ -159,13 +162,18 @@ def cointegrate(legs, halflife, weights=None, level=None, fixed=()):
             "combinations of each other, each with a path that is not fixed."
         )
 
-    def per_row(x):
+    def per_row(x, name):
         # One value, one per spread, one per row, or one per row and spread
         x = np.asarray(x, dtype=float)
+        if x.ndim == 1 and len(x) == len(logs) == len(w) > 1:
+            raise ValueError(
+                f"{name} is ambiguous with as many rows as spreads: pass shape "
+                "(rows, 1) for one value per row, or (1, spreads) for one per spread."
+            )
         x = x[:, None] if x.ndim == 1 and len(x) == len(logs) else x
         return np.broadcast_to(x, (len(logs), len(w)))
 
-    h = per_row(halflife)
+    h = per_row(halflife, "The half-life")
     if not (h > 0).all():  # NaN fails too
         raise ValueError("cointegrate (the half-life) must be > 0, or np.inf for no pull.")
 
@@ -178,7 +186,9 @@ def cointegrate(legs, halflife, weights=None, level=None, fixed=()):
         # Each spread's value just before its first pull, so an edge that
         # starts late does not first pull back to where the spread began
         level = raw[np.argmax(np.isfinite(h[1:]), axis=0), np.arange(len(w))]
-    level = per_row(level)
+    level = per_row(level, "level")
+    if not np.isfinite(level).all():
+        raise ValueError("level must be finite.")
     phi = 2.0 ** (-1.0 / h)  # inf gives 1: no pull
     pulled = np.zeros_like(raw)  # each spread's correction so far
     # ponytail: a Python loop; phi may change per row, so no lfilter

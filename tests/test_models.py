@@ -624,13 +624,12 @@ def test_cointegrate_correction_known_ahead():
     # level up to row t - 1: changing a leg, or the level, from row 1,000 on
     # leaves the corrections up to row 1,000 as they were (no look-ahead, and
     # the shocks are unchanged)
-    from synthetica.models import _cointegrate
     p = sth.GeometricBrownianMotion(2000, 3, seed=8).transform()
     q = p.copy()
     q.iloc[1000:, 0] *= 1.5
     moved = WALK.copy()
     moved[1000:] += 0.5
-    shift = lambda x, level: np.log(_cointegrate(x, 20, level=level)[0] / x)
+    shift = lambda x, level: np.log(sth.cointegrate(x, 20, level=level)[0] / x)
     for (a, la), (b, lb) in (((p, 0.0), (q, 0.0)), ((p, WALK), (p, moved))):
         pd.testing.assert_frame_equal(shift(a, la).iloc[:1001], shift(b, lb).iloc[:1001])
         assert not shift(a, la).iloc[1001:].equals(shift(b, lb).iloc[1001:])

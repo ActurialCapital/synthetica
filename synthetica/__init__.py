@@ -3,7 +3,7 @@
 # =============================================================================
 
 from .config import SyntheticConfig
-from .stats import nearest_positive_definite
+from .stats import nearest_positive_definite, cointegrate
 from .decorators import callback
 from .base import BaseSynthetic
 from .models import *
@@ -31,5 +31,6 @@ __all__ = [
     "SeasonalHeston",
     "CyclicalHeston",
     "SeasonalMerton",
-    "CyclicalMerton"
+    "CyclicalMerton",
+    "cointegrate"
 ]

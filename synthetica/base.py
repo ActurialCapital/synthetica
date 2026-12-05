@@ -5,7 +5,8 @@ import numpy as np
 import pandas as pd
 from scipy.stats import norm
 from datetime import datetime
-import synthetica as sth
+from .decorators import callback
+from .stats import nearest_positive_definite
 
 
 class BaseSynthetic(ABC):
@@ -109,7 +110,7 @@ class BaseSynthetic(ABC):
         return self._seed
 
     @seed.setter
-    @sth.callback('white_noise')
+    @callback('white_noise')
     def seed(self, value: int) -> None:
         """Random seed value update"""
         self._seed = value
@@ -131,7 +132,7 @@ class BaseSynthetic(ABC):
         return self._mean
 
     @mean.setter
-    @sth.callback('white_noise')
+    @callback('white_noise')
     def mean(self, value: float) -> float:
         """Mean value update"""
         if value != self._mean:
@@ -143,7 +144,7 @@ class BaseSynthetic(ABC):
         return self._delta
 
     @delta.setter
-    @sth.callback('white_noise')
+    @callback('white_noise')
     def delta(self, value: float) -> float:
         """Delta value update"""
         if value != self._delta:
@@ -155,7 +156,7 @@ class BaseSynthetic(ABC):
         return self._sigma
 
     @sigma.setter
-    @sth.callback('white_noise')
+    @callback('white_noise')
     def sigma(self, value: float) -> float:
         """Sigma value update"""
         if value != self._sigma:
@@ -184,7 +185,7 @@ class BaseSynthetic(ABC):
             decomposition = np.linalg.cholesky(matrix)
 
         except np.linalg.LinAlgError:
-            updated_matrix = sth.nearest_positive_definite(matrix)
+            updated_matrix = nearest_positive_definite(matrix)
             decomposition = np.linalg.cholesky(updated_matrix)
 
         # return (decomposition @ rvs.T).T

@@ -1086,6 +1086,9 @@ broken = model.transform(cointegrate=np.r_[np.full(252, 20.0), np.full(252, np.i
 
 Set `seed`: with `seed=None` each call draws new legs, and the null no longer shares them.
 
+The same maths works on any price table, such as real prices: `prices, spreads =
+sth.cointegrate(legs, halflife=20)`, with `weights`, `level` and `fixed` as above.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/static/cointegrated-dark.svg">
   <img alt="Two stacked panels over two years: two GBM legs made cointegrated with a 20-day half-life, which move together, and below their log spread three ways: the legs' own spread wandering from -0.45 to 0.53, the 20-day spread staying within 0.23 of zero, and a spread that reverts for a year and then wanders off to -0.58" src="docs/static/cointegrated-light.svg" width="100%">

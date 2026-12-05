@@ -1,3 +1,5 @@
+import inspect
+import itertools
 import pytest
 import pandas as pd
 import numpy as np
@@ -564,3 +566,113 @@ def test_common_checks(simulator_data: tuple, length: int, num_paths: int):
     assert np.allclose(transformed_rvs, rvs), \
         "Expected transformed variables to be the same as the original ones"
 
+
+class Given:
+    """A stand-in model whose transform returns given prices."""
+
+    def __init__(self, prices):
+        self.prices = prices
+
+    def transform(self, matrix=None, copula=None):
+        return self.prices
+
+
+def spread_resid(prices, legs, w, halflife, level=None):
+    """Largest |s_t - L - phi (s_{t-1} - L) - e_t| of the spread w . log P, e_t from the legs."""
+    s, raw = np.log(prices.to_numpy()) @ w, np.log(legs.to_numpy()) @ w
+    L = raw[0] if level is None else level
+    phi = 2.0 ** (-1 / np.broadcast_to(halflife, len(s)))
+    return np.abs((s[1:] - L) - phi[1:] * (s[:-1] - L) - np.diff(raw)).max()
+
+
+BREAK = np.r_[np.full(1000, 20.0), np.full(1000, np.inf)]
+
+
+@pytest.mark.parametrize("model, halflife, weights, level, fixed, halflives, unchanged", [
+    (sth.Heston(2000, 2, seed=1), 20, [1, -0.7], 0.1, (), [20], []),
+    (sth.GeometricBrownianMotion(2000, 2, seed=2), BREAK, None, None, (), [BREAK], []),
+    (sth.GeometricBrownianMotion(2000, 4, seed=3), 20, [1, -0.5, -0.3, -0.2], None, [0], [20], [0]),
+    (sth.GeometricBrownianMotion(2000, 5, seed=4), [10, 40], [[1, -1, 0, 0, 0], [0, 0, 1, -1, 0]], None, (), [10, 40], [4]),
+], ids=["pair", "break", "basket", "two-pairs"])
+def test_cointegrated_ar1(model, halflife, weights, level, fixed, halflives, unchanged):
+    # Each spread w . log P is an exact AR(1) around its level, phi = 2^(-1/h),
+    # driven by its own shock in the model's output; fixed legs and legs in no
+    # spread are unchanged, and so is the first row
+    c = sth.Cointegrated(model, halflife, weights=weights, level=level, fixed=fixed)
+    p = c.transform()
+    w = np.atleast_2d([1, -1] if weights is None else weights)
+    for k, h in enumerate(halflives):
+        assert spread_resid(p, c.legs, w[k], h, level) < 1e-12
+    for j in unchanged:
+        pd.testing.assert_series_equal(p.iloc[:, j], c.legs.iloc[:, j])
+    pd.testing.assert_series_equal(p.iloc[0], c.legs.iloc[0])
+
+
+def test_cointegrated_every_pair():
+    # Default weights: every leg against the first, so the legs share one trend
+    # and each of the 10 pairs of 5 legs reverts with the same half-life
+    c = sth.Cointegrated(sth.GeometricBrownianMotion(2000, 5, seed=5), 20)
+    p = c.transform()
+    for i, j in itertools.combinations(range(5), 2):
+        assert spread_resid(p, c.legs, np.eye(5)[i] - np.eye(5)[j], 20) < 1e-12
+
+
+def test_cointegrated_correction_known_ahead():
+    # The correction at row t, log(output / legs), uses the spreads up to row
+    # t - 1: changing leg 1 from row 1,000 on leaves the corrections up to row
+    # 1,000 as they were (no look-ahead, and the shocks are unchanged)
+    p = sth.GeometricBrownianMotion(2000, 3, seed=6).transform()
+    q = p.copy()
+    q.iloc[1000:, 0] *= 1.5
+    shift = lambda x: np.log(sth.Cointegrated(Given(x), 20).transform() / x)
+    pd.testing.assert_frame_equal(shift(p).iloc[:1001], shift(q).iloc[:1001])
+    assert not shift(p).iloc[1001:].equals(shift(q).iloc[1001:])
+
+
+def test_cointegrated_null():
+    # halflife = inf returns the model's own output bit for bit, matrix included:
+    # the matched null
+    m = np.array([[1, 0.5, 0.5], [0.5, 1, 0.5], [0.5, 0.5, 1]])
+    c = sth.Cointegrated(sth.Heston(500, 3, seed=7), np.inf)
+    pd.testing.assert_frame_equal(c.transform(matrix=m), sth.Heston(500, 3, seed=7).transform(matrix=m))
+
+
+@pytest.mark.parametrize("paths, kw", [
+    (1, dict(halflife=20)),
+    (3, dict(halflife=0)),
+    (3, dict(halflife=np.nan)),
+    (3, dict(halflife=20, weights=[1, -1])),
+    (3, dict(halflife=20, weights=[[1, -1, 0], [2, -2, 0]])),
+    (3, dict(halflife=20, weights=[1, -1, 0], fixed=[0, 1])),
+], ids=["one-path", "zero", "nan", "columns", "dependent", "all-fixed"])
+def test_cointegrated_rejects(paths, kw):
+    with pytest.raises(ValueError):
+        sth.Cointegrated(sth.GeometricBrownianMotion(100, paths, seed=1), **kw).transform()
+
+
+@pytest.mark.parametrize("make, kw, dependence", [
+    (lambda: sth.GeometricBrownianMotion(1000, 2, seed=1), dict(cointegrate=20), dict(copula=CLAYTON)),
+    (lambda: sth.Heston(1000, 3, seed=2), dict(cointegrate=np.r_[np.full(500, 20.0), np.full(500, np.inf)]),
+     dict(matrix=np.full((3, 3), 0.5) + 0.5 * np.eye(3))),
+    (lambda: sth.Bates(1000, 4, seed=3), dict(cointegrate=20, weights=[1, -0.5, -0.3, -0.2], fixed=[0]),
+     dict(matrix=np.full((4, 4), 0.5) + 0.5 * np.eye(4))),
+    (lambda: sth.CyclicalMerton(1000, 2, seed=4), dict(cointegrate=10, weights=[1, -0.7], level=0.1),
+     dict(copula=CLAYTON)),
+], ids=["gbm", "heston-break", "bates-basket", "cyclical-merton"])
+def test_cointegrate_argument(make, kw, dependence):
+    # The price models' `cointegrate` argument gives the wrapper's prices and
+    # spreads, bit for bit, and shows in transform's signature
+    m = make()
+    prices = m.transform(**dependence, **kw)
+    c = sth.Cointegrated(make(), kw["cointegrate"], weights=kw.get("weights"), level=kw.get("level"),
+                         fixed=kw.get("fixed", ()))
+    pd.testing.assert_frame_equal(prices, c.transform(**dependence))
+    pd.testing.assert_frame_equal(m.spreads, c.spreads)
+    assert "cointegrate" in inspect.signature(type(m).transform).parameters
+
+
+@pytest.mark.parametrize("sim", [sth.MeanReverting, sth.CIR, sth.AutoRegressive, sth.NARMA])
+def test_cointegrate_argument_price_models_only(sim):
+    # Levels can be negative, so the level models do not take `cointegrate`
+    with pytest.raises(TypeError):
+        sim(100, 2, seed=1).transform(cointegrate=20)

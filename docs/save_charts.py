@@ -8,9 +8,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "charts"))
 
-import combined, copula_paths, cycles, guide, prices, reversion, signals  # noqa: E402
+import combined, copula_paths, cycles, guide, pairs, prices, reversion, signals  # noqa: E402
 from style import save  # noqa: E402
 
-for module in (guide, copula_paths, prices, cycles, combined, reversion, signals):
+for module in (guide, copula_paths, pairs, prices, cycles, combined, reversion, signals):
     for name, draw, size in module.CHARTS:
         save(name, draw, size)

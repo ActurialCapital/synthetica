@@ -8,8 +8,9 @@
 | **Downloads** | ![PyPI - Downloads](https://img.shields.io/pypi/dw/python-synthetica) ![PyPI - Downloads](https://img.shields.io/pypi/dm/python-synthetica) [![Downloads](https://static.pepy.tech/personalized-badge/python-synthetica?period=total&units=international_system&left_color=grey&right_color=blue&left_text=cumulative%20(pypi))](https://pepy.tech/project/python-synthetica) |
 
 **synthetica** generates synthetic time series: prices, rates and signals from fifteen stochastic
-models, with seeds that reproduce exactly and dependence across paths from a correlation matrix or
-any vine copula. Use it to test trading and forecasting code on data whose true properties you know.
+models, with seeds that reproduce exactly, dependence across paths from a correlation matrix or
+any vine copula, and legs cointegrated with a known half-life. Use it to test trading and
+forecasting code on data whose true properties you know.
 
 Each model takes an exact step where the maths allows it (GBM, Merton, Seasonal, Ornstein–Uhlenbeck) and a
 published low-bias scheme where it does not (Heston, CIR), and each has a property test that checks
@@ -17,8 +18,8 @@ it against its closed form.
 
 **Contents:** [Installation](#installation) · [Quick start](#quick-start) ·
 [How it works](#how-it-works) · [Models](#models) · [Dependence across paths](#dependence-across-paths) ·
-[Reproducibility](#reproducibility) · [Testing](#testing) · [Contributing](#contributing) ·
-[License](#license)
+[Cointegration](#cointegration) · [Reproducibility](#reproducibility) · [Testing](#testing) ·
+[Contributing](#contributing) · [License](#license)
 
 ## Installation
 
@@ -1031,6 +1032,104 @@ into an infinite shock, and the price into 0 or infinity.
   the nearest one that is, using `sth.nearest_positive_definite` (Higham, 1988). Check the
   correlations you get back when you pass a matrix built by hand or from patchy data.
 
+## Cointegration
+
+`sth.Cointegrated` wraps any price model with two or more paths and makes its legs cointegrated:
+each spread, a weighted sum of the legs' log prices, reverts to a level with a half-life you choose.
+That is a planted edge, known exactly, to test a pair or basket strategy on. With `halflife=np.inf`
+the legs come back unchanged, which is the matched null: the same legs, no edge.
+
+```math
+s_{k,t} = w_k \cdot \log P_t, \qquad s_{k,t} - L_k = \phi_k\,(s_{k,t-1} - L_k) + e_{k,t}, \qquad \phi_k = 2^{-1/h_k}
+```
+
+What the code does each step: the legs close the share $1 - \phi_k$ of each spread's gap to its
+level, so the equation holds exactly, with $e_{k,t}$ the spread's own shock in the model's output.
+The correction uses the spreads up to $t - 1$ only: each leg's return changes by a term known one
+step ahead, so there is no look-ahead, and the legs' shocks, and their copula, stay as the model
+drew them. The legs not in `fixed` share each correction in the smallest way that moves only its
+own spread. `transform(matrix=..., copula=...)` passes both to the model.
+
+| Parameter | Meaning | Default |
+|---|---|---|
+| `model` | the legs: any price model with two or more paths (GBM, Heston, Bates, ...) | |
+| `halflife` | $h$, each spread's half-life in steps: one value, one per spread, one per row (a break), or one per row and spread; `np.inf` for no reversion | |
+| `weights` | $w$, one row per spread and one column per leg: the weights on the log prices (`[1, -0.7]` is a pair with a hedge ratio of 0.7) | every leg against the first |
+| `level` | $L$, the level each spread reverts to | each spread's first value |
+| `fixed` | legs that never move, such as a market index or an ETF | none |
+
+After `transform`, `legs` holds the model's output before the correction (the null) and `spreads`
+the spreads behind each row. When a spread's shocks have a mean $d$ per step (legs with different
+drifts, or weights that do not sum to 0), it reverts to $L + d/(1 - \phi)$ instead of $L$.
+
+```python
+import numpy as np
+import synthetica as sth
+
+model = sth.GeometricBrownianMotion(504, 2, mu=0.08, sigma=0.25, seed=5)
+pair = sth.Cointegrated(model, halflife=20)
+prices = pair.transform()   # a planted edge: a 20-day half-life
+null = pair.legs            # the same legs, no edge
+spread = pair.spreads       # the true spread behind each row
+
+# The edge stops after a year: a pair that breaks
+broken = sth.Cointegrated(model, np.r_[np.full(252, 20.0), np.full(252, np.inf)]).transform()
+```
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/static/cointegrated-dark.svg">
+  <img alt="Two stacked panels over two years: two GBM legs made cointegrated with a 20-day half-life, which move together, and below their log spread three ways: the legs' own spread wandering from -0.45 to 0.53, the 20-day spread staying within 0.23 of zero, and a spread that reverts for a year and then wanders off to -0.58" src="docs/static/cointegrated-light.svg" width="100%">
+</picture>
+
+Without an edge, the legs' spread wanders from −0.45 to 0.53 in two years. With a 20-day half-life
+it stays within 0.23 of its level, with a standard deviation of 0.085 (0.079 in theory), and the
+legs move together. With the edge stopping after a year, the spread follows the 20-day one, then
+wanders off to −0.58: the pair has broken.
+
+**Or as an argument (under trial: one of the two forms will stay).** Every price model's `transform`
+also takes `cointegrate` (the half-life), `weights`, `level` and `fixed`, with the same maths, and
+keeps the spreads in `model.spreads`. The level models (`MeanReverting`, `CIR`, `AutoRegressive`,
+`NARMA`) do not take it, since their levels can be negative.
+
+```python
+model = sth.GeometricBrownianMotion(504, 2, mu=0.08, sigma=0.25, seed=5)
+prices = model.transform(cointegrate=20)   # the same prices as Cointegrated(model, 20).transform()
+spread = model.spreads
+null = model.transform()                   # same seed: the same legs, no edge
+```
+
+More legs work the same way. With the default weights, every leg is tied to the first, so the legs
+share one trend and every pair of them reverts with the same half-life:
+
+```python
+# Five legs: all 10 pairs revert with a 20-day half-life
+five = sth.Cointegrated(sth.GeometricBrownianMotion(756, 5, seed=11), halflife=20).transform()
+
+# An ETF against three of its stocks; the ETF never moves
+basket = sth.Cointegrated(sth.GeometricBrownianMotion(756, 4, seed=2), 20,
+                          weights=[1, -0.5, -0.3, -0.2], fixed=[0]).transform()
+
+# Two separate pairs on Heston legs, with their own half-lives; leg 5 stays free
+two = sth.Cointegrated(sth.Heston(756, 5, seed=3), [10, 40],
+                       weights=[[1, -1, 0, 0, 0], [0, 0, 1, -1, 0]]).transform()
+```
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/static/cointegrated-legs-dark.svg">
+  <img alt="Two stacked panels over three years on the same scale: five GBM legs that wander apart from 56 to 144, and the same legs made cointegrated with a 20-day half-life, which stay together between about 80 and 125" src="docs/static/cointegrated-legs-light.svg" width="100%">
+</picture>
+
+The same five legs without and with the edge: on their own they end anywhere from 56 to 144, with
+pairs up to 1.00 apart in log; cointegrated, every pair stays within 0.33 and they end between 89
+and 101. With different half-lives per spread, the pairs that mix two spreads still revert, but not
+with one half-life.
+**Tested:** for a pair with a hedge ratio (on Heston legs), a break, a basket with a fixed leg and
+two pairs with their own half-lives, every spread is the AR(1) above to 1e-12, and the fixed and
+free legs are unchanged; with the default weights all 10 pairs of 5 legs are; changing a leg from
+row t on leaves every correction up to row t unchanged; `halflife=np.inf` returns the model's own
+output bit for bit; and the `cointegrate` argument gives the wrapper's prices and spreads bit for bit
+(GBM, Heston, Bates, CyclicalMerton), while the level models refuse it.
+
 ## Reproducibility
 
 `seed` fixes every random draw:
@@ -1076,6 +1175,7 @@ The dev dependencies (pytest, statsmodels, pyvinecopulib) come with `uv sync`.
 | Copula, own innovations | `Heston`, `LevyStable` and `NARMA` outputs carry the copula's Kendall's τ. |
 | Copula column order | An uneven 3-path vine puts each pair's τ on the right paths. |
 | Copula plumbing | Every model takes a copula reproducibly; `matrix` with `copula`, or a copula of the wrong dimension, raises. |
+| `Cointegrated` | Every spread is an exact AR(1) with φ = 2^(−1/h), driven by its own shock in the model's output (a pair with a hedge ratio, a break, a basket with a fixed leg, two pairs with their own half-lives); with the default weights all 10 pairs of 5 legs are; the correction at t uses the spreads up to t − 1; `halflife=np.inf` returns the model's output; bad inputs raise; the `cointegrate` argument of `transform` gives the same prices and spreads, and the level models refuse it. |
 | Noise (`tests/test_base.py`) | `matrix` keeps each path's mean and scale and sets the correlation; a matrix that is not positive definite is repaired; the white noise cache and its setters; dates pass through, and an integer `length` gives that many dates at any `freq`. |
 
 Tolerances are about 5 standard errors of the estimate (or 5 standard deviations over seeds), so a

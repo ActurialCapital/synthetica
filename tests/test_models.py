@@ -134,13 +134,10 @@ def test_merton(simulator_data: tuple):
     if sim_class.__name__ != 'Merton':
         pytest.skip("Skipping non-Merton tests")
 
-    # Calculate log returns
-    # Identify outliers in the returns that could indicate jumps
-    # Statistical tests for fat tails in the return distribution
+    # Jumps give fat tails: excess kurtosis about 175 here, about 0.1 for GBM
+    # (some |z| > 3 is no test: 30,000 normal steps have about 80)
     log_returns = np.log(data / data.shift(1)).dropna()
-    z_scores = np.abs(stats.zscore(log_returns))
-    # Check for values more than 3 standard deviations from the mean
-    assert np.any(z_scores > 3), "Jumps not properly detected"
+    assert stats.kurtosis(log_returns.to_numpy().ravel()) > 10, "Jumps not properly detected"
 
 
 def log_returns(prices, start=100.0):
@@ -358,6 +355,40 @@ def test_combined_models(combined, engine, single):
     b = single(252, 3, seed=1).transform() / sth.GeometricBrownianMotion(252, 3, seed=1).transform()
     np.testing.assert_allclose(a.to_numpy(), b.to_numpy(), rtol=1e-12)
     assert not np.allclose(a.to_numpy(), 1)
+
+
+@pytest.mark.parametrize("model, expected", [
+    (sth.Merton(10, 2, 0.01, 1/52, 0.3, 5.0, 0.02, 0.07, -0.1, 'W', 3), dict(lmbda=5.0, var=0.02, mu=0.07, jump_mu=-0.1)),
+    (sth.Seasonal(10, 2, 0.01, 1/52, 0.3, 0.07, 0.2, 2.0, 0.25, 'W', 3), dict(mu=0.07, amplitude=0.2, omega=2.0, peak=0.25)),
+    (sth.Cyclical(10, 2, 0.01, 1/52, 0.3, 0.07, 0.2, 2.0, 1.5, 'W', 3),
+     dict(mu=0.07, amplitude=0.2, period=2.0, halflife=1.5)),
+    (sth.CyclicalMerton(10, 2, 0.01, 1/52, 0.3, 5.0, 0.02, 0.07, -0.1, 'W', 3, amplitude=0.2, period=2.0, halflife=1.5),
+     dict(lmbda=5.0, var=0.02, mu=0.07, jump_mu=-0.1, amplitude=0.2, period=2.0, halflife=1.5)),
+    (sth.Bates(10, 2, 0.01, 1/52, 0.3, 50.0, 0.5, freq='W', seed=3, lmbda=5.0), dict(start_value=50.0, rho=0.5, lmbda=5.0)),
+], ids=["merton", "seasonal", "cyclical", "cyclical-merton", "bates"])
+def test_arguments_reach_the_model(model, expected):
+    # Merton, Seasonal and Cyclical are GBM with an ingredient, and the combined
+    # models an engine with one, but each keeps its own argument order
+    assert (model.length, model.num_paths, model.mean, model.delta, model.sigma, model.freq, model.seed) == \
+        (10, 2, 0.01, 1/52, 0.3, 'W', 3)
+    assert {k: getattr(model, k) for k in expected} == expected
+
+
+def test_states_match_the_path():
+    # `jumps` and `cycle` are what their ingredient adds to the GBM path of the
+    # same seed: the jumps less their compensator, the cycle's steps less its lift
+    kw = dict(mu=0.05, sigma=0.2, seed=1)
+    gbm = log_returns(sth.GeometricBrownianMotion(500, 3, **kw).transform())
+    m = sth.Merton(500, 3, lmbda=25, **kw)
+    added = log_returns(m.transform()) - gbm
+    np.testing.assert_allclose(added, m.jumps - m.lmbda * (np.exp(m.jump_mu + m.var / 2) - 1) * m.delta, rtol=0, atol=1e-12)
+    assert (m.jumps != 0).any(axis=None)
+    c = sth.Cyclical(500, 3, **kw)
+    added = log_returns(c.transform()) - gbm
+    rho, lam = 0.5 ** (c.delta / c.halflife), 2 * np.pi * c.delta / c.period
+    k = np.arange(1, 501).reshape(-1, 1)
+    lift = c.amplitude**2 * (1 - rho**k * np.cos(lam * k))
+    np.testing.assert_allclose(added[1:], np.diff(c.cycle.to_numpy() - lift, axis=0), rtol=0, atol=1e-12)
 
 
 def test_bates_mean():
@@ -689,16 +720,24 @@ def test_price_arguments_keyword_only():
         sth.GeometricBrownianMotion(100, 2, seed=1).transform(None, None, 20)
 
 
-@pytest.mark.parametrize("sim", [sth.MeanReverting, sth.CIR, sth.AutoRegressive, sth.NARMA])
+LEVEL_MODELS = [sth.MeanReverting, sth.CIR, sth.AutoRegressive, sth.NARMA]
+
+
+@pytest.mark.parametrize("sim", LEVEL_MODELS)
 def test_price_arguments_price_models_only(sim):
-    # Levels can be negative, so the level models take neither argument; the
-    # price models show both in transform's signature and help
+    # Levels can be negative, so the level models take neither argument
     for kw in (dict(cointegrate=20), dict(ohlc=0.3)):
         with pytest.raises(TypeError):
             sim(100, 2, seed=1).transform(**kw)
-    for name in ("cointegrate", "ohlc"):
-        assert name in inspect.signature(sth.Bates.transform).parameters
-        assert name in sth.Bates.transform.__doc__
+
+
+def test_price_arguments_documented():
+    # Every price model shows them, keyword only, in transform's signature and help
+    for sim in [s for s in simulators if s not in LEVEL_MODELS] + [sth.Regimes]:
+        params = inspect.signature(sim.transform).parameters
+        for name in ("cointegrate", "weights", "level", "fixed", "ohlc"):
+            assert params[name].kind is inspect.Parameter.KEYWORD_ONLY
+            assert name in sim.transform.__doc__
 
 
 OVERNIGHT = 0.3
@@ -721,13 +760,20 @@ def night_and_day(bars, start=100.0):
     (sth.GeometricBrownianMotion(5000, 4, seed=6), dict(cointegrate=20)),
     (sth.GeometricBrownianMotion(5000, 4, seed=11),
      dict(cointegrate=20, level=np.cumsum(np.random.default_rng(1).normal(0, 0.008, 5000)))),
-], ids=["gbm", "heston", "cyclical", "merton", "bates", "cointegrated", "moving-level"])
+    (sth.Heston(5000, 4, start_value=50.0, seed=12), {}),
+    (sth.CyclicalHeston(5000, 4, seed=13), {}),
+    (sth.CyclicalMerton(5000, 4, seed=14, **JUMPY), {}),
+    (sth.Regimes({"a": sth.Bates(**JUMPY), "b": sth.CyclicalMerton(**JUMPY)}, durations={"a": 20, "b": 20},
+                 length=5000, num_paths=4, seed=15), {}),
+], ids=["gbm", "heston", "cyclical", "merton", "bates", "cointegrated", "moving-level", "heston-start-50",
+        "cyclical-heston", "cyclical-merton", "regimes"])
 def test_ohlc_open(model, kw):
     # The open does not predict the rest of the step: the overnight and session
-    # moves are uncorrelated (each model's own variance, jumps at random times,
-    # corrections known a step ahead), and the overnight move holds the
-    # `overnight` share of the step's variance
-    night, day = (x.ravel() for x in night_and_day(model.transform(**kw, ohlc=OVERNIGHT)))
+    # moves are uncorrelated (each model's own variance, a cycle's shocks, jumps
+    # at random times, corrections known a step ahead), and the overnight move
+    # holds the `overnight` share of the step's variance. The first bar starts
+    # from the model's start_value
+    night, day = (x.ravel() for x in night_and_day(model.transform(**kw, ohlc=OVERNIGHT), model.start_value))
     assert abs(np.corrcoef(night, day)[0, 1]) < 5 / np.sqrt(night.size)
     assert abs(night.var() / (night + day).var() - OVERNIGHT) < 0.03
 
@@ -827,6 +873,18 @@ def test_regimes_chain():
     pd.testing.assert_frame_equal(shuffled.transition, as_list.transition)
 
 
+def test_regimes_params():
+    # One column per regime: its model, its parameters, its expected spell and
+    # its long-run share
+    r = market(length=10)
+    p = r.params
+    assert list(p.columns) == ["calm", "volatile", "crash"]
+    assert p.loc["model"].tolist() == ["GeometricBrownianMotion", "Heston", "Merton"]
+    assert p.loc["lmbda", "crash"] == 25 and np.isnan(p.loc["lmbda", "calm"])
+    np.testing.assert_allclose(p.loc["duration"].astype(float), [50, 20, 5])
+    np.testing.assert_allclose(p.loc["share"].astype(float), r.shares)
+
+
 def test_regimes_copula():
     # The dependence switches with the regime: on calm steps the legs' returns
     # carry the Gaussian copula's tau, on crash steps Clayton's; a regime left
@@ -875,9 +933,12 @@ def test_regimes_seed():
     pd.testing.assert_series_equal(a.regime, b.regime)
     assert not a.transform().equals(market(length=300, num_paths=2, seed=2).transform())
     assert np.array_equal(np.random.get_state()[1], state)
-    # Each regime's model has its own seed, whatever the chain: other durations
-    # keep the same background paths
-    assert len({m.seed for m in a.models.values()}) == 3
+    # Each regime's model has its own seed, whatever the chain (stream 7: regime
+    # k's is SeedSequence(seed, spawn_key=(7, k))): other durations keep the same
+    # background paths
+    assert [m.seed for m in a.models.values()] == [
+        int(np.random.SeedSequence(1, spawn_key=(7, k)).generate_state(1)[0]) for k in range(3)
+    ]
     c = market(length=300, num_paths=2, seed=1, durations={"calm": 5, "volatile": 5, "crash": 5})
     c.transform()
     pd.testing.assert_frame_equal(c.models["volatile"].variance, a.models["volatile"].variance)
@@ -904,3 +965,28 @@ def test_regimes_seed():
 def test_regimes_rejects(make, kw):
     with pytest.raises(ValueError):
         make().transform(**kw)
+
+
+@pytest.mark.parametrize("make, kw, streams", [
+    (sth.GeometricBrownianMotion, {}, {0}),
+    (sth.GeometricBrownianMotion, dict(copula=CLAYTON), {2}),
+    (sth.Heston, {}, {1}),
+    (sth.LevyStable, {}, {1}),
+    (sth.NARMA, {}, {1}),
+    (sth.Seasonal, {}, {0}),
+    (sth.Cyclical, {}, {0, 3}),
+    (sth.Merton, {}, {0, 4}),
+    (sth.CyclicalMerton, dict(ohlc=OVERNIGHT), {0, 3, 4, 5}),
+    (sth.Bates, dict(copula=CLAYTON), {1, 4}),
+    (lambda length, num_paths, seed: market(length=length, num_paths=num_paths, seed=seed), {}, {0, 1, 4, 6}),
+], ids=["gbm", "gbm-copula", "heston", "levy", "narma", "seasonal", "cyclical", "merton", "cyclical-merton-ohlc",
+        "bates-copula", "regimes"])
+def test_streams_are_pinned(monkeypatch, make, kw, streams):
+    # Each ingredient keeps the stream the README gives it (0 the white noise, 1 a
+    # model's own draws, 2 a copula, 3 the cycle, 4 the jumps, 5 the bars, 6 the
+    # regime chain): renumbering one would change every seed's output
+    used = set()
+    rng = sth.BaseSynthetic._rng
+    monkeypatch.setattr(sth.BaseSynthetic, "_rng", lambda self, stream=0: used.add(stream) or rng(self, stream))
+    make(20, 2, seed=1).transform(**kw)
+    assert used == streams

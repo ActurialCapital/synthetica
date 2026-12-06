@@ -39,7 +39,7 @@ def test_nearest_positive_definite_almost_positive_definite():
 
 
 def test_nearest_positive_definite_large_matrix():
-    large_matrix = np.random.rand(100, 100)
+    large_matrix = np.random.default_rng(0).random((100, 100))
     large_matrix = (large_matrix + large_matrix.T) / 2  # Make it symmetric
     result = nearest_positive_definite(large_matrix)
     assert _is_positive_definite(result) == True, \

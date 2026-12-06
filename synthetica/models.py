@@ -5,6 +5,12 @@ from scipy.stats import levy_stable, norm
 
 from .base import CYCLE, JUMPS, OWN, BaseSynthetic, PriceModel
 
+# What `from .models import *` gives the package: the models, not their imports
+__all__ = [
+    "GeometricBrownianMotion", "Heston", "Merton", "LevyStable", "CIR", "MeanReverting", "AutoRegressive",
+    "NARMA", "Seasonal", "Cyclical", "Bates", "SeasonalHeston", "CyclicalHeston", "SeasonalMerton",
+    "CyclicalMerton",
+]
 
 class GeometricBrownianMotion(PriceModel):
     """

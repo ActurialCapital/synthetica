@@ -3,11 +3,16 @@ import itertools
 import pytest
 import pandas as pd
 import numpy as np
-import pyvinecopulib as pv
+try:
+    import pyvinecopulib as pv
+except ImportError:  # it needs numpy 2: the CI job at the dependency floors runs without it
+    pv = None
 import scipy.stats as stats
 from scipy.stats import levy_stable
 from statsmodels.tsa.stattools import adfuller
 import synthetica as sth
+
+needs_pv = pytest.mark.skipif(pv is None, reason="needs pyvinecopulib")
 
 # Define the list of synthetic data simulators to be tested.
 simulators = [
@@ -28,11 +33,14 @@ simulators = [
     sth.CyclicalMerton
 ]
 
-FAMILIES = [
-    pv.families.gaussian, pv.families.student, pv.families.clayton,
-    pv.families.gumbel, pv.families.frank
-]
-CLAYTON = pv.Bicop(family=pv.families.clayton, parameters=np.array([[3.0]]))
+if pv is not None:
+    FAMILIES = [
+        pv.families.gaussian, pv.families.student, pv.families.clayton,
+        pv.families.gumbel, pv.families.frank
+    ]
+    CLAYTON = pv.Bicop(family=pv.families.clayton, parameters=np.array([[3.0]]))
+else:
+    FAMILIES = CLAYTON = None
 
 
 @pytest.mark.parametrize("sim", simulators, ids=[s.__name__ for s in simulators])
@@ -65,6 +73,12 @@ def simulator_data(request: pytest.FixtureRequest):
     yield sim_class, data
 
 
+def one(sim):
+    """simulator_data for `sim` alone."""
+    return pytest.mark.parametrize("simulator_data", [sim], ids=[sim.__name__], indirect=True)
+
+
+@one(sth.GeometricBrownianMotion)
 def test_gbm(simulator_data: tuple):
     """
     Test for the Geometric Brownian Motion (GBM) simulator.
@@ -77,17 +91,15 @@ def test_gbm(simulator_data: tuple):
     simulator_data : tuple
         A tuple containing the GBM simulator class and its generated data.
     """
-    sim_class, data = simulator_data
-    if sim_class.__name__ != 'GeometricBrownianMotion':
-        pytest.skip("Skipping non-GBM tests")
-
-    log_returns = np.log(data / data.shift(1)).dropna()
-    # Shapiro-Wilk test for normality
-    _, pvalue = stats.shapiro(log_returns)
-    # Assuming a significance level of 5%
-    assert pvalue > 0.05, "Log returns not normally distributed"
+    _, data = simulator_data
+    # Normal: skewness and excess kurtosis within 5 standard errors of 0
+    # (Shapiro's p-value is inaccurate beyond 5,000 samples; here 29,990)
+    x = np.log(data / data.shift(1)).dropna().to_numpy().ravel()
+    assert abs(stats.skew(x)) < 5 * np.sqrt(6 / x.size), "Log returns skewed"
+    assert abs(stats.kurtosis(x)) < 5 * np.sqrt(24 / x.size), "Log returns not normally distributed"
 
 
+@one(sth.Heston)
 def test_heston(simulator_data: tuple):
     """
     Test for the Heston model simulator.
@@ -100,9 +112,7 @@ def test_heston(simulator_data: tuple):
     simulator_data : tuple
         A tuple containing the Heston simulator class and its generated data.
     """
-    sim_class, data = simulator_data
-    if sim_class.__name__ != 'Heston':
-        pytest.skip("Skipping non-Heston tests")
+    _, data = simulator_data
 
     # Calculate log returns and squared returns
     squared_returns = np.log(data / data.shift(1)).dropna()**2
@@ -118,6 +128,7 @@ def test_heston(simulator_data: tuple):
     ), "Volatility clustering not detected"
 
 
+@one(sth.Merton)
 def test_merton(simulator_data: tuple):
     """
     Test for the Merton model simulator.
@@ -130,9 +141,7 @@ def test_merton(simulator_data: tuple):
     simulator_data : tuple
         A tuple containing the Merton simulator class and its generated data.
     """
-    sim_class, data = simulator_data
-    if sim_class.__name__ != 'Merton':
-        pytest.skip("Skipping non-Merton tests")
+    _, data = simulator_data
 
     # Jumps give fat tails: excess kurtosis about 175 here, about 0.1 for GBM
     # (some |z| > 3 is no test: 30,000 normal steps have about 80)
@@ -248,7 +257,7 @@ def test_ar_coefficients():
     ar = [0.5, -0.3]
     x = sth.AutoRegressive(1000, 200, ar=ar, seed=1).transform().to_numpy()
     lags = np.stack([x[1:-1], x[:-2]], axis=-1).reshape(-1, 2)
-    coef = np.linalg.lstsq(lags, x[2:].ravel())[0]
+    coef = np.linalg.lstsq(lags, x[2:].ravel(), rcond=None)[0]
     # Standard error ~ 1 / sqrt(n); 0.01 is about 5 of them here
     assert np.allclose(coef, ar, atol=0.01)
 
@@ -273,6 +282,17 @@ def test_narma_inputs():
     assert ((y >= 0) & (y <= 0.25)).all(axis=None)
 
 
+def test_narma_rejects():
+    # Four coefficients, a known stabilize, and an error rather than infinity
+    # when 100 redraws still blow up (y = 3 y + 0.1 passes any float in 650 steps)
+    with pytest.raises(ValueError):
+        sth.NARMA(10, a=[0.3, 0.05, 1.5])
+    with pytest.raises(ValueError):
+        sth.NARMA(10, stabilize='clip')
+    with pytest.raises(ValueError, match="100 redraws"):
+        sth.NARMA(1000, 2, a=[3, 0, 0, 0.1], seed=1).transform()
+
+
 def test_narma_stays_finite():
     # NARMA-10 has an unstable balance point near y = 1.02: runs of large inputs
     # push 4.5% of 10,000-step paths over it, to infinity. 'redraw' (default)
@@ -280,16 +300,14 @@ def test_narma_stays_finite():
     # all of them are redrawn
     rho = 0.5
     matrix = np.full((30, 30), rho) + (1 - rho) * np.eye(30)
-    # A copula ties the paths too: a 30-path vine of Clayton pairs
-    vine = pv.Vinecop.from_structure(
-        structure=pv.DVineStructure(order=list(range(1, 31)), trunc_lvl=1),
-        pair_copulas=[[CLAYTON] * 29],
-    )
-    for y in (
-        sth.NARMA(10_000, 200, seed=1).transform(),
-        sth.NARMA(10_000, 30, seed=1).transform(matrix=matrix),
-        sth.NARMA(10_000, 30, seed=1).transform(copula=vine),
-    ):
+    ys = [sth.NARMA(10_000, 200, seed=1).transform(), sth.NARMA(10_000, 30, seed=1).transform(matrix=matrix)]
+    if pv is not None:  # a copula ties the paths too: a 30-path vine of Clayton pairs
+        vine = pv.Vinecop.from_structure(
+            structure=pv.DVineStructure(order=list(range(1, 31)), trunc_lvl=1),
+            pair_copulas=[[CLAYTON] * 29],
+        )
+        ys.append(sth.NARMA(10_000, 30, seed=1).transform(copula=vine))
+    for y in ys:
         assert np.isfinite(y.to_numpy()).all()
     # 'tanh' squashes every step into (-1, 1)
     y = sth.NARMA(10_000, 200, stabilize='tanh', seed=1).transform()
@@ -397,12 +415,14 @@ def test_bates_mean():
     assert within(m.transform().iloc[-1] / m.start_value, np.exp(m.rf))
 
 
-@pytest.mark.parametrize("family, theta", [(pv.families.clayton, 3.0), (pv.families.gumbel, 2.5)])
+@needs_pv
+@pytest.mark.parametrize("family, theta", [("clayton", 3.0), ("gumbel", 2.5)])
 def test_copula_recovery(family, theta):
     # A known copula in, the same family and parameter out: GBM log returns are
     # increasing in their innovations, so their ranks are the copula's draws.
     # Clayton (lower tail) and Gumbel (upper tail) have the tail dependence a
     # Cholesky matrix (Gaussian copula) cannot give
+    family = getattr(pv.families, family)
     copula = pv.Bicop(family=family, parameters=np.array([[theta]]))
     r = log_returns(sth.GeometricBrownianMotion(5000, 2, seed=1).transform(copula=copula))
     fit = pv.Bicop.from_data(pv.to_pseudo_obs(r), controls=pv.FitControlsBicop(family_set=FAMILIES))
@@ -411,6 +431,7 @@ def test_copula_recovery(family, theta):
     assert np.isclose(fit.parameters.item(), theta, rtol=0.08)
 
 
+@needs_pv
 def test_copula_own_innovations():
     # Heston, Levy and NARMA draw their own innovations and take the copula's:
     # Kendall's tau of the outputs matches the copula's. Levy's returns are its
@@ -431,6 +452,7 @@ def test_copula_own_innovations():
         assert abs(stats.kendalltau(x[:, 0], x[:, 1]).statistic - CLAYTON.tau) < 0.03
 
 
+@needs_pv
 def test_copula_columns_map_to_paths():
     # An uneven vine: Clayton(5) ties paths 1 and 2 (tau 0.714), Clayton(0.3)
     # paths 2 and 3 (tau 0.130); swapped columns would swap the two taus
@@ -462,6 +484,7 @@ def test_copula_any_object():
             model.transform(copula=Fixed(u))
 
 
+@needs_pv
 @pytest.mark.parametrize("sim", simulators, ids=[s.__name__ for s in simulators])
 def test_copula_plumbing(sim):
     # Every model takes the copula, reproducibly; a matrix and a copula
@@ -475,6 +498,7 @@ def test_copula_plumbing(sim):
         sim(100, 3, seed=1).transform(copula=CLAYTON)
 
 
+@pytest.mark.parametrize("simulator_data", [sth.CIR, sth.MeanReverting], ids=["CIR", "MeanReverting"], indirect=True)
 def test_mean_reverting(simulator_data: tuple):
     """
     Test for the Mean Reverting models, specifically the CIR and MeanReverting 
@@ -489,9 +513,7 @@ def test_mean_reverting(simulator_data: tuple):
         A tuple containing either the CIR or MeanReverting simulator class and 
         its generated data.
     """
-    sim_class, data = simulator_data
-    if sim_class.__name__ not in ['CIR', 'MeanReverting']:
-        pytest.skip("Skipping non-mean reverting tests")
+    _, data = simulator_data
 
     # Ornstein-Uhlenbeck process test for mean reversion
     # This could involve a statistical test like the Augmented Dickey-Fuller test
@@ -500,17 +522,18 @@ def test_mean_reverting(simulator_data: tuple):
         data = data.to_frame()
 
     # Perform the Augmented Dickey-Fuller test on each column
-    p_values = [adfuller(data[col].dropna())[1] for col in data.columns]
+    p_values = [adfuller(data[col].dropna(), result_object=True).pvalue for col in data.columns]
     # Return True if all columns have p-value < 0.05 (indicating mean reversion)
     assert all(p < 0.05 for p in p_values), "No mean reversion detected"
 
 
 # Common checks for all simulators
 # Iterate over each simulator class
+@pytest.mark.parametrize("sim_class", simulators, ids=[s.__name__ for s in simulators])
 @pytest.mark.parametrize("length, num_paths", [
     (length, num_paths) for num_paths in range(10, 0, -1) for length in range(10, 100, 10)
 ])
-def test_common_checks(simulator_data: tuple, length: int, num_paths: int):
+def test_common_checks(sim_class, length: int, num_paths: int):
     """
     Test common checks across all simulators.
 
@@ -519,14 +542,13 @@ def test_common_checks(simulator_data: tuple, length: int, num_paths: int):
 
     Parameters
     ----------
-    simulator_data : tuple
-        A tuple containing a simulator class and its generated data.
+    sim_class : type
+        A simulator class.
     length : int
         The length of the generated data.
     num_paths : int
         The number of paths in the generated data.
     """
-    sim_class, _ = simulator_data
     # Test various lengths and number of paths for each simulator
     # Generate synthetic data using the current simulator
     data = sim_class(length, num_paths).transform()
@@ -549,11 +571,11 @@ def test_common_checks(simulator_data: tuple, length: int, num_paths: int):
     ), "Contains non-numeric values."
 
 
+def test_cholesky_transform():
+    # One staticmethod shared by every model, so it runs once, on seeded draws
+    sim_class = sth.BaseSynthetic
+    rvs = np.random.default_rng(0).standard_normal((100, 3))  # 100 samples, 3 variables
 
-    # Generate random variables
-    rvs = np.random.randn(100, 3)  # 100 samples, 3 variables
-    
-    
     # Test cholesky transform positive definite
 
     # Create a positive definite matrix
@@ -843,7 +865,7 @@ def test_ohlc_rejects():
 
 
 
-GAUSS = pv.Bicop(family=pv.families.gaussian, parameters=np.array([[0.7]]))
+GAUSS = pv.Bicop(family=pv.families.gaussian, parameters=np.array([[0.7]])) if pv is not None else None
 TAU = {"gauss": 2 / np.pi * np.arcsin(0.7), "clayton": 3 / (3 + 2)}
 
 
@@ -912,6 +934,15 @@ def test_regimes_params():
     np.testing.assert_allclose(p.loc["share"].astype(float), r.shares)
 
 
+def test_regimes_schedule_has_no_shares():
+    # A schedule fixes the regimes: no chain, so no long-run shares or spells
+    gbm = sth.GeometricBrownianMotion
+    r = sth.Regimes({"a": gbm(), "b": gbm(sigma=0.4)}, schedule=["a", "b"] * 5, length=10, seed=1)
+    assert r.shares is None
+    assert {"duration", "share"}.isdisjoint(r.params.index)
+
+
+@needs_pv
 def test_regimes_copula():
     # The dependence switches with the regime: on calm steps the legs' returns
     # carry the Gaussian copula's tau, on crash steps Clayton's; a regime left
@@ -926,6 +957,7 @@ def test_regimes_copula():
             assert abs(stats.kendalltau(*steps[on].T)[0] - truth[family]) < 0.03
 
 
+@needs_pv
 def test_regimes_bars():
     # The bars follow each step's regime. The open's surprise, the open less the
     # bridge's mean c0 + overnight (c1 - c0), is the bridge's own draw: it has
@@ -981,6 +1013,8 @@ def test_regimes_seed():
     (lambda: market(durations={"calm": 0.5, "volatile": 5, "crash": 5}), {}),  # a spell under one step
     (lambda: market(durations={"calm": np.inf, "volatile": 5, "crash": 5}), {}),
     (lambda: market(durations={"calm": stats.zipf(1.5), "volatile": 5, "crash": 5}, start="calm", length=10), {}),  # an infinite mean
+    (lambda: market(durations={"calm": stats.expon(scale=5), "volatile": 5, "crash": 5}, start="calm", length=10), {}),  # fractional steps
+    (lambda: market(durations={"calm": stats.randint(0, 3), "volatile": 5, "crash": 5}, length=2000, seed=1), {}),  # a spell of 0 steps
     (lambda: market(switch=pd.DataFrame(np.full((3, 3), 0.5) - 0.5 * np.eye(3), index=list("abc"), columns=list("abc"))), {}),
     (lambda: market(switch=np.full((3, 3), 1 / 3)), {}),                     # a nonzero diagonal
     (lambda: market(start="boom"), {}),
@@ -996,7 +1030,7 @@ def test_regimes_rejects(make, kw):
 
 @pytest.mark.parametrize("make, kw, streams", [
     (sth.GeometricBrownianMotion, {}, {0}),
-    (sth.GeometricBrownianMotion, dict(copula=CLAYTON), {2}),
+    pytest.param(sth.GeometricBrownianMotion, dict(copula=CLAYTON), {2}, marks=needs_pv),
     (sth.Heston, {}, {1}),
     (sth.LevyStable, {}, {1}),
     (sth.NARMA, {}, {1}),
@@ -1007,7 +1041,7 @@ def test_regimes_rejects(make, kw):
     # 100 jumps a year: a session jump in 40 steps is certain, not seed 1's luck
     (lambda length, num_paths, seed: sth.CyclicalMerton(length, num_paths, seed=seed, **JUMPY),
      dict(ohlc=OVERNIGHT), {0, 3, 4, 5, 8}),
-    (sth.Bates, dict(copula=CLAYTON), {1, 4}),
+    pytest.param(sth.Bates, dict(copula=CLAYTON), {1, 4}, marks=needs_pv),
     (lambda length, num_paths, seed: market(length=length, num_paths=num_paths, seed=seed), {}, {0, 1, 4, 6}),
 ], ids=["gbm", "gbm-copula", "heston", "levy", "narma", "seasonal", "cyclical", "merton", "gbm-ohlc",
         "cyclical-merton-ohlc", "bates-copula", "regimes"])

@@ -1,4 +1,4 @@
-<p align="center"><img src="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/logo.png" alt="synthetica" width="90%"></p>
+<p align="center"><img src="https://raw.githubusercontent.com/ActurialCapital/synthetica/main/docs/static/logo.png" alt="synthetica" width="90%"></p>
 
 | Overview | |
 |---|---|
@@ -17,10 +17,10 @@ Each model takes an exact step where the maths allows it (GBM, Merton, Seasonal,
 published low-bias scheme where it does not (Heston, CIR), and each has a property test that checks
 it against its closed form.
 
-**Contents:** [Installation](#installation) · [Quick start](#quick-start) ·
-[How it works](#how-it-works) · [Models](#models) · [Dependence across paths](#dependence-across-paths) ·
-[Cointegration](#cointegration) · [OHLC bars](#ohlc-bars) · [Regimes](#regimes) · [Charts](#charts) · [Reproducibility](#reproducibility) ·
-[Testing](#testing) · [Contributing](#contributing) · [License](#license)
+**Contents:** [Installation](https://github.com/ActurialCapital/synthetica#installation) · [Quick start](https://github.com/ActurialCapital/synthetica#quick-start) ·
+[How it works](https://github.com/ActurialCapital/synthetica#how-it-works) · [Models](https://github.com/ActurialCapital/synthetica#models) · [Dependence across paths](https://github.com/ActurialCapital/synthetica#dependence-across-paths) ·
+[Cointegration](https://github.com/ActurialCapital/synthetica#cointegration) · [OHLC bars](https://github.com/ActurialCapital/synthetica#ohlc-bars) · [Regimes](https://github.com/ActurialCapital/synthetica#regimes) · [Charts](https://github.com/ActurialCapital/synthetica#charts) · [Reproducibility](https://github.com/ActurialCapital/synthetica#reproducibility) ·
+[Testing](https://github.com/ActurialCapital/synthetica#testing) · [Contributing](https://github.com/ActurialCapital/synthetica#contributing) · [License](https://github.com/ActurialCapital/synthetica#license)
 
 ## Installation
 
@@ -48,8 +48,8 @@ Pass a `pd.DatetimeIndex` as `length` to choose the dates yourself. Every model 
 way: build it with its parameters and a `seed`, then call `transform()`.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/quickstart-dark.svg">
-  <img alt="Five GBM price paths over one year from 100, three in colour and two in grey; path_2 ends near 118, path_5 near 97" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/quickstart-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/main/docs/static/quickstart-dark.svg">
+  <img alt="Five GBM price paths over one year from 100, three in colour and two in grey; path_2 ends near 118, path_5 near 97" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/main/docs/static/quickstart-light.svg" width="100%">
 </picture>
 
 Five paths at the defaults (drift μ = 5.8% and volatility σ = 12.5% a year), each starting from 100.
@@ -103,26 +103,26 @@ apply `matrix` or `copula` in their own way, which their sections describe.
 
 | Model | Simulates | Returns | Main parameters |
 |---|---|---|---|
-| [`GeometricBrownianMotion`](#gbm) | prices with a constant drift and volatility | prices from 100 | `mu`, `sigma` |
-| [`Heston`](#heston) | prices whose variance is random and mean-reverting | prices from `start_value`, and `variance` | `rf`, `kappa`, `theta`, `nu`, `rho`, `vol0` |
-| [`Merton`](#merton) | prices with random jumps | prices from 100 | `mu`, `sigma`, `lmbda`, `jump_mu`, `var` |
-| [`LevyStable`](#levy) | prices with heavy-tailed, α-stable returns | prices from 100 | `alpha`, `beta`, `sigma` |
-| [`Seasonal`](#seasonal) | prices around a fixed season, the same every year | prices from 100 | `mu`, `sigma`, `amplitude`, `omega`, `peak` |
-| [`Cyclical`](#cyclical) | prices around random cycles of variable length | prices from 100, and `cycle` | `mu`, `sigma`, `amplitude`, `period`, `halflife` |
-| [`Bates`](#bates) | Heston's random volatility with Merton's jumps | prices from `start_value`, and `variance` | Heston's, and `lmbda`, `jump_mu`, `var` |
-| [`SeasonalHeston`](#seasonal-heston) | Heston's random volatility around a fixed season | prices from `start_value`, and `variance` | Heston's, and `amplitude`, `omega`, `peak` |
-| [`CyclicalHeston`](#cyclical-heston) | Heston's random volatility around random cycles | prices from `start_value`, `variance` and `cycle` | Heston's, and `amplitude`, `period`, `halflife` |
-| [`SeasonalMerton`](#seasonal-merton) | Merton's jumps around a fixed season | prices from 100 | Merton's, and `amplitude`, `omega`, `peak` |
-| [`CyclicalMerton`](#cyclical-merton) | Merton's jumps around random cycles | prices from 100, and `cycle` | Merton's, and `amplitude`, `period`, `halflife` |
-| [`MeanReverting`](#ou) | a level pulled back to μ (Ornstein–Uhlenbeck) | levels | `mu`, `kappa`, `sigma` |
-| [`CIR`](#cir) | a rate pulled back to μ that never goes below zero | rates ≥ 0 | `mu`, `kappa`, `sigma` |
-| [`AutoRegressive`](#ar) | an autoregressive signal of any order | levels | `ar` |
-| [`NARMA`](#narma) | a nonlinear benchmark signal driven by random inputs | levels | `n`, `a`, `stabilize` |
+| [`GeometricBrownianMotion`](https://github.com/ActurialCapital/synthetica#gbm) | prices with a constant drift and volatility | prices from 100 | `mu`, `sigma` |
+| [`Heston`](https://github.com/ActurialCapital/synthetica#heston) | prices whose variance is random and mean-reverting | prices from `start_value`, and `variance` | `rf`, `kappa`, `theta`, `nu`, `rho`, `vol0` |
+| [`Merton`](https://github.com/ActurialCapital/synthetica#merton) | prices with random jumps | prices from 100 | `mu`, `sigma`, `lmbda`, `jump_mu`, `var` |
+| [`LevyStable`](https://github.com/ActurialCapital/synthetica#levy) | prices with heavy-tailed, α-stable returns | prices from 100 | `alpha`, `beta`, `sigma` |
+| [`Seasonal`](https://github.com/ActurialCapital/synthetica#seasonal) | prices around a fixed season, the same every year | prices from 100 | `mu`, `sigma`, `amplitude`, `omega`, `peak` |
+| [`Cyclical`](https://github.com/ActurialCapital/synthetica#cyclical) | prices around random cycles of variable length | prices from 100, and `cycle` | `mu`, `sigma`, `amplitude`, `period`, `halflife` |
+| [`Bates`](https://github.com/ActurialCapital/synthetica#bates) | Heston's random volatility with Merton's jumps | prices from `start_value`, and `variance` | Heston's, and `lmbda`, `jump_mu`, `var` |
+| [`SeasonalHeston`](https://github.com/ActurialCapital/synthetica#seasonal-heston) | Heston's random volatility around a fixed season | prices from `start_value`, and `variance` | Heston's, and `amplitude`, `omega`, `peak` |
+| [`CyclicalHeston`](https://github.com/ActurialCapital/synthetica#cyclical-heston) | Heston's random volatility around random cycles | prices from `start_value`, `variance` and `cycle` | Heston's, and `amplitude`, `period`, `halflife` |
+| [`SeasonalMerton`](https://github.com/ActurialCapital/synthetica#seasonal-merton) | Merton's jumps around a fixed season | prices from 100 | Merton's, and `amplitude`, `omega`, `peak` |
+| [`CyclicalMerton`](https://github.com/ActurialCapital/synthetica#cyclical-merton) | Merton's jumps around random cycles | prices from 100, and `cycle` | Merton's, and `amplitude`, `period`, `halflife` |
+| [`MeanReverting`](https://github.com/ActurialCapital/synthetica#ou) | a level pulled back to μ (Ornstein–Uhlenbeck) | levels | `mu`, `kappa`, `sigma` |
+| [`CIR`](https://github.com/ActurialCapital/synthetica#cir) | a rate pulled back to μ that never goes below zero | rates ≥ 0 | `mu`, `kappa`, `sigma` |
+| [`AutoRegressive`](https://github.com/ActurialCapital/synthetica#ar) | an autoregressive signal of any order | levels | `ar` |
+| [`NARMA`](https://github.com/ActurialCapital/synthetica#narma) | a nonlinear benchmark signal driven by random inputs | levels | `n`, `a`, `stabilize` |
 
 Every model takes `length` (a number of steps or a `pd.DatetimeIndex`), `num_paths` and `seed`, and
 `transform(matrix=None, copula=None)` returns a DataFrame with one column per path, or a Series for
 one path. The first row is one step after the start. `Regimes` switches between the price models
-over time: see [Regimes](#regimes).
+over time: see [Regimes](https://github.com/ActurialCapital/synthetica#regimes).
 
 <a name="gbm"></a>
 
@@ -144,7 +144,7 @@ S_k = S_{k-1}\exp\!\Big(\text{mean} + \big(\mu - \tfrac{1}{2}\sigma^2\big)\Delta
 
 | Parameter | Meaning | Default |
 |---|---|---|
-| `mu` | drift, per year: $E[S_t] = S_0e^{\mu t}$ | `0.058` |
+| `mu` | drift, per year: $`E[S_t] = S_0e^{\mu t}`$ | `0.058` |
 | `sigma` | volatility of the log returns, per year | `0.125` |
 | `delta` | step length, in years (1/252 is one trading day) | `1/252` |
 | `mean` | constant added to every log return; keep 0 for a pure GBM | `0` |
@@ -160,15 +160,15 @@ prices.sth.fan(mean=100 * np.exp(0.08 * t))  # the chart below: the exact mean S
 ```
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/gbm-dark.svg">
-  <img alt="Fan of 400 GBM price paths over one year: a 5 to 95 percent band, the median, six thin sample paths and the exact mean rising at mu" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/gbm-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/main/docs/static/gbm-dark.svg">
+  <img alt="Fan of 400 GBM price paths over one year: a 5 to 95 percent band, the median, six thin sample paths and the exact mean rising at mu" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/main/docs/static/gbm-light.svg" width="100%">
 </picture>
 
 The band holds the middle 90% of 400 paths; the median grows at μ − σ²/2 and stays below the mean,
 which grows at μ. Drawn with `prices.sth.fan(mean=100 * np.exp(0.08 * t))`.
 **Tested:** `test_gbm_moments` checks on 4,000 paths that the log returns have mean
-$(\mu - \sigma^2/2)\Delta$ and variance $\sigma^2\Delta$ and that $S_T/S_0$ averages $e^{\mu T}$, and
-`test_gbm` checks that the log returns pass a Shapiro-Wilk normality test.
+$`(\mu - \sigma^2/2)\Delta`$ and variance $`\sigma^2\Delta`$ and that $`S_T/S_0`$ averages $`e^{\mu T}`$, and
+`test_gbm` checks that their skewness and excess kurtosis are within 5 standard errors of a normal's 0.
 
 <a name="heston"></a>
 
@@ -196,27 +196,27 @@ v_k &= v_{k-1} + \kappa\,(\theta - v^+)\,\Delta + \nu\sqrt{v^+\Delta}\,Z^v_k, \q
 \end{aligned}
 ```
 
-The variance $v_k$ may go below zero inside the recursion; only its positive part $v^+$ enters the
+The variance $`v_k`$ may go below zero inside the recursion; only its positive part $`v^+`$ enters the
 drift and the diffusion, so the next step pulls it back up. At the defaults
-$2\kappa\theta = 0.24 < \nu^2 = 0.36$ (the Feller condition fails), so the variance does reach zero,
-and on those steps the return is exactly $r\Delta$ with no shock. After `transform`, the `variance`
-attribute holds the variance behind each step's return, $v^+$, with 0 where it hit zero.
+$`2\kappa\theta = 0.24 < \nu^2 = 0.36`$ (the Feller condition fails), so the variance does reach zero,
+and on those steps the return is exactly $`r\Delta`$ with no shock. After `transform`, the `variance`
+attribute holds the variance behind each step's return, $`v^+`$, with 0 where it hit zero.
 
 | Parameter | Meaning | Default |
 |---|---|---|
-| `rf` | $r$, the drift of the price, per year: prices are risk-neutral, $E[S_T] = S_0e^{rT}$ | `0.02` |
-| `kappa` | $\kappa$, speed at which the variance reverts to `theta`, per year | `3` |
-| `theta` | $\theta$, long-run variance (a variance: 0.20² is 20% volatility) | `0.20**2` |
-| `nu` | $\nu$, volatility of the variance | `0.6` |
-| `rho` | $\rho$, correlation of the price and variance shocks (equity data usually gives ρ < 0) | `0.7` |
-| `vol0` | $v_0$, starting variance (a variance, not a volatility) | `0.25**2` |
-| `start_value` | $S_0$, starting price | `100.0` |
+| `rf` | $`r`$, the drift of the price, per year: prices are risk-neutral, $`E[S_T] = S_0e^{rT}`$ | `0.02` |
+| `kappa` | $`\kappa`$, speed at which the variance reverts to `theta`, per year | `3` |
+| `theta` | $`\theta`$, long-run variance (a variance: 0.20² is 20% volatility) | `0.20**2` |
+| `nu` | $`\nu`$, volatility of the variance | `0.6` |
+| `rho` | $`\rho`$, correlation of the price and variance shocks (equity data usually gives ρ < 0) | `0.7` |
+| `vol0` | $`v_0`$, starting variance (a variance, not a volatility) | `0.25**2` |
+| `start_value` | $`S_0`$, starting price | `100.0` |
 | `delta` | step length, in years | `1/252` |
 | `mean`, `sigma` | accepted for a common signature, not used by this model | `0`, `0.125` |
 
 `transform(matrix=...)` correlates both the price and the variance shocks across paths.
-`transform(copula=...)` drives only the price shocks $Z^S$ across paths; each variance shock keeps
-its correlation ρ with its own price shock. The returns are $\sqrt{v^+\Delta}\,Z^S$ plus drift, so
+`transform(copula=...)` drives only the price shocks $`Z^S`$ across paths; each variance shock keeps
+its correlation ρ with its own price shock. The returns are $`\sqrt{v^+\Delta}\,Z^S`$ plus drift, so
 their own dependence is weaker than the copula's (Kendall's τ about 0.08 lower at the defaults).
 `(return - (rf - variance / 2) * delta) / sqrt(variance * delta)` gives the shocks back, which carry
 the copula exactly; skip the steps where `variance` is 0.
@@ -230,16 +230,16 @@ variance = h.variance  # the variance behind each step's return, 0 where it hit 
 ```
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/heston-dark.svg">
-  <img alt="Two stacked panels over two years: five Heston price paths, and below their variance, which swings from zero to five times its long-run level" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/heston-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/main/docs/static/heston-dark.svg">
+  <img alt="Two stacked panels over two years: five Heston price paths, and below their variance, which swings from zero to five times its long-run level" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/main/docs/static/heston-light.svg" width="100%">
 </picture>
 
 The variance reverts to θ = 0.04 but swings from zero to five times θ, and each path's sits at zero
 on some steps (from 1 to 20 of them), where its price moves only by the drift. Drawn with
 `prices.sth.paths(model=h)`, which adds the model's `variance` below.
 **Tested:** `test_heston_martingale_and_variance` checks, with ν = 1 so the variance hits zero often,
-that $E[S_T] = S_0e^{rT}$ and that the summed squared log returns match
-$\theta T + (v_0 - \theta)(1 - e^{-\kappa T})/\kappa$, and `test_copula_own_innovations` checks that
+that $`E[S_T] = S_0e^{rT}`$ and that the summed squared log returns match
+$`\theta T + (v_0 - \theta)(1 - e^{-\kappa T})/\kappa`$, and `test_copula_own_innovations` checks that
 the recovered price shocks carry the copula's Kendall's τ.
 
 <a name="merton"></a>
@@ -266,17 +266,17 @@ S_k &= S_{k-1}\exp\!\Big(\text{mean} + \big(\mu - \tfrac{1}{2}\sigma^2 - \lambda
 \end{aligned}
 ```
 
-$N_k$ normal jumps sum to one normal with mean $N_k\mu_J$ and variance $N_kv_J$, so one draw covers
-every jump in the step. The term $-\lambda\bar{k}$ compensates the jumps, so $E[S_T] = S_0e^{\mu T}$
+$`N_k`$ normal jumps sum to one normal with mean $`N_k\mu_J`$ and variance $`N_kv_J`$, so one draw covers
+every jump in the step. The term $`-\lambda\bar{k}`$ compensates the jumps, so $`E[S_T] = S_0e^{\mu T}`$
 whatever the jump parameters; with negative jumps, the drift between jumps is above μ.
 
 | Parameter | Meaning | Default |
 |---|---|---|
-| `mu` | drift, per year: $E[S_T] = S_0e^{\mu T}$, jumps included | `0.058` |
+| `mu` | drift, per year: $`E[S_T] = S_0e^{\mu T}`$, jumps included | `0.058` |
 | `sigma` | volatility of the diffusion part, per year | `0.125` |
-| `lmbda` | $\lambda$, expected number of jumps per unit of time (per year when `delta` is 1/252) | `1.0` |
-| `jump_mu` | $\mu_J$, mean jump size, in log | `-0.05` |
-| `var` | $v_J$, variance of the jump size, in log (0.01 is a 10% standard deviation) | `0.01` |
+| `lmbda` | $`\lambda`$, expected number of jumps per unit of time (per year when `delta` is 1/252) | `1.0` |
+| `jump_mu` | $`\mu_J`$, mean jump size, in log | `-0.05` |
+| `var` | $`v_J`$, variance of the jump size, in log (0.01 is a 10% standard deviation) | `0.01` |
 | `delta` | step length, in years | `1/252` |
 | `mean` | constant added to every log return; keep 0 | `0` |
 
@@ -290,15 +290,15 @@ gbm = sth.GeometricBrownianMotion(**kw).transform()  # same seed: the same diffu
 ```
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/merton-dark.svg">
-  <img alt="One Merton price path over three years with its twelve jumps marked as dots: the price drops at most of them and climbs between them" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/merton-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/main/docs/static/merton-dark.svg">
+  <img alt="One Merton price path over three years with its twelve jumps marked as dots: the price drops at most of them and climbs between them" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/main/docs/static/merton-light.svg" width="100%">
 </picture>
 
 The dots are the path's twelve jumps, as many as it expects in three years; between them it climbs
-faster than μ, because its drift carries $-\lambda\bar{k} \approx$ +23% a year to pay for them. Drawn
+faster than μ, because its drift carries $`-\lambda\bar{k} \approx`$ +23% a year to pay for them. Drawn
 with `merton.sth.paths(model=model)`, which marks the model's `jumps`.
-**Tested:** `test_merton_moments` checks, with λ = 25 jumps a year, that $E[S_T] = S_0e^{\mu T}$ and
-that the per-step variance is $\sigma^2\Delta + \lambda\Delta(\mu_J^2 + v_J)$, and `test_merton`
+**Tested:** `test_merton_moments` checks, with λ = 25 jumps a year, that $`E[S_T] = S_0e^{\mu T}`$ and
+that the per-step variance is $`\sigma^2\Delta + \lambda\Delta(\mu_J^2 + v_J)`$, and `test_merton`
 checks that the log returns have fat tails: excess kurtosis above 10, where GBM's is 0.1.
 
 <a name="levy"></a>
@@ -349,8 +349,8 @@ returns = np.log(prices).diff()
 ```
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/levy-dark.svg">
-  <img alt="Share of 20,000 Lévy stable daily log returns larger than x, on a log scale, against a normal with the same median and interquartile range: the Lévy curve declines slowly as a power law while the normal curve falls off a cliff before x reaches 3%" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/levy-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/main/docs/static/levy-dark.svg">
+  <img alt="Share of 20,000 Lévy stable daily log returns larger than x, on a log scale, against a normal with the same median and interquartile range: the Lévy curve declines slowly as a power law while the normal curve falls off a cliff before x reaches 3%" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/main/docs/static/levy-light.svg" width="100%">
 </picture>
 
 The share of days with a move larger than x falls like a power law for Lévy returns and drops off
@@ -372,14 +372,14 @@ a calendar pattern for a signal, or one that trades the season.
 \log S_t = \log S_0 + \big(\mu - \tfrac{1}{2}\sigma^2\big)t + \sigma W_t + A\big(\cos(2\pi\omega(t - \text{peak})) - \cos(2\pi\omega\,\text{peak})\big)
 ```
 
-What the code does each step (exact, Δ = `delta`, $t_k = k\Delta$):
+What the code does each step (exact, Δ = `delta`, $`t_k = k\Delta`$):
 
 ```math
 \log S_k = \log S_{k-1} + \text{mean} + \big(\mu - \tfrac{1}{2}\sigma^2\big)\Delta + \sigma\sqrt{\Delta}\,Z_k + A\big(\cos(2\pi\omega(t_k - \text{peak})) - \cos(2\pi\omega(t_{k-1} - \text{peak}))\big),\qquad S_0 = 100
 ```
 
 The season is a known curve, so the step is exact, and the mean is the trend times a seasonal factor:
-$E[S_t] = S_0e^{\mu t}e^{A(\cos(2\pi\omega(t - \text{peak})) - \cos(2\pi\omega\,\text{peak}))}$. The season is measured
+$`E[S_t] = S_0e^{\mu t}e^{A(\cos(2\pi\omega(t - \text{peak})) - \cos(2\pi\omega\,\text{peak}))}`$. The season is measured
 from where the series starts: with `peak = 0` the series starts at its high and the mean stays below
 the trend, while a `peak` a quarter of a cycle in starts it mid-season and the mean swings evenly
 around the trend.
@@ -388,8 +388,8 @@ around the trend.
 |---|---|---|
 | `mu` | drift, per year: the trend the season moves around | `0.058` |
 | `sigma` | volatility of the log price, per year | `0.125` |
-| `amplitude` | $A$, the seasonal swing of the log price (0.1 is about ±10%) | `0.1` |
-| `omega` | $\omega$, seasonal cycles per unit of time: 1 is annual, 4 quarterly | `1.0` |
+| `amplitude` | $`A`$, the seasonal swing of the log price (0.1 is about ±10%) | `0.1` |
+| `omega` | $`\omega`$, seasonal cycles per unit of time: 1 is annual, 4 quarterly | `1.0` |
 | `peak` | when in the cycle the season is highest, in units of time from the start | `0.0` |
 | `delta` | step length, in years | `1/252` |
 | `mean` | constant added to every log return; keep 0 | `0` |
@@ -402,14 +402,14 @@ prices = model.transform()
 ```
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/seasonal-dark.svg">
-  <img alt="A band of 400 seasonal GBM price paths over three years, with the exact mean and the median rising and falling every year" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/seasonal-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/main/docs/static/seasonal-dark.svg">
+  <img alt="A band of 400 seasonal GBM price paths over three years, with the exact mean and the median rising and falling every year" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/main/docs/static/seasonal-light.svg" width="100%">
 </picture>
 
 The exact mean (orange) peaks at the same time every year, around a GBM trend of 5% a year; the band
 holds the middle 90% of 400 paths. Drawn with `prices.sth.fan(mean=...)`, the mean from the formula
 above.
-**Tested:** on 20,000 paths, the mean price matches $E[S_t]$ above at five dates through the cycle.
+**Tested:** on 20,000 paths, the mean price matches $`E[S_t]`$ above at five dates through the cycle.
 
 <a name="cyclical"></a>
 
@@ -424,9 +424,9 @@ back without a fixed calendar.
 \log S_t = \log S_0 + \big(\mu - \tfrac{1}{2}\sigma^2\big)t + \sigma W_t + c_t - c_0 - A^2\big(1 - \rho^{k}\cos(\lambda k)\big),\qquad k = t/\Delta
 ```
 
-The cycle $c_t$ is Harvey's (1989) stochastic cycle, the one statsmodels' `UnobservedComponents` uses.
-What the code does each step, with $\lambda = 2\pi\Delta/\text{period}$, $\rho = 2^{-\Delta/\text{halflife}}$ and two
-independent shocks $\kappa_k, \kappa^*_k \sim N(0, A^2(1 - \rho^2))$:
+The cycle $`c_t`$ is Harvey's (1989) stochastic cycle, the one statsmodels' `UnobservedComponents` uses.
+What the code does each step, with $`\lambda = 2\pi\Delta/\text{period}`$, $`\rho = 2^{-\Delta/\text{halflife}}`$ and two
+independent shocks $`\kappa_k, \kappa^*_k \sim N(0, A^2(1 - \rho^2))`$:
 
 ```math
 \begin{pmatrix} c_k \\ c^*_k \end{pmatrix} = \rho \begin{pmatrix} \cos\lambda & \sin\lambda \\ -\sin\lambda & \cos\lambda \end{pmatrix} \begin{pmatrix} c_{k-1} \\ c^*_{k-1} \end{pmatrix} + \begin{pmatrix} \kappa_k \\ \kappa^*_k \end{pmatrix}
@@ -434,17 +434,17 @@ independent shocks $\kappa_k, \kappa^*_k \sim N(0, A^2(1 - \rho^2))$:
 
 Each step turns the pair by the angle λ, so a full turn takes `period`, and shrinks it by ρ, so a
 cycle's shape fades over `halflife` while the shocks keep new cycles coming. The cycle starts from its
-long-run law, so each path has its own phase and size; it has standard deviation $A$ and
-autocorrelation $\rho^k\cos(\lambda k)$ at a lag of k steps. The last term of the log price takes out the
-cycle's lift on the mean, so $E[S_t] = S_0e^{\mu t}$ as in a GBM. After `transform`, the `cycle`
-attribute holds $c_k$ behind each row. `matrix` and `copula` tie the GBM shocks across paths; the
+long-run law, so each path has its own phase and size; it has standard deviation $`A`$ and
+autocorrelation $`\rho^k\cos(\lambda k)`$ at a lag of k steps. The last term of the log price takes out the
+cycle's lift on the mean, so $`E[S_t] = S_0e^{\mu t}`$ as in a GBM. After `transform`, the `cycle`
+attribute holds $`c_k`$ behind each row. `matrix` and `copula` tie the GBM shocks across paths; the
 cycles stay independent.
 
 | Parameter | Meaning | Default |
 |---|---|---|
-| `mu` | drift, per year: $E[S_t] = S_0e^{\mu t}$ | `0.058` |
+| `mu` | drift, per year: $`E[S_t] = S_0e^{\mu t}`$ | `0.058` |
 | `sigma` | volatility of the GBM part, per year | `0.125` |
-| `amplitude` | $A$, the cycle's typical size in log price (its standard deviation) | `0.15` |
+| `amplitude` | $`A`$, the cycle's typical size in log price (its standard deviation) | `0.15` |
 | `period` | the typical length of one cycle, in years | `4.0` |
 | `halflife` | how long a cycle keeps its shape, in years: long gives regular cycles, short irregular ones | `3.0` |
 | `delta` | step length, in years | `1/252` |
@@ -459,15 +459,15 @@ cycle = model.cycle  # the cycle behind each row, in log price
 ```
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/cyclical-dark.svg">
-  <img alt="Two stacked panels over twelve years: three cyclical GBM price paths, and below their cycles, each lasting about four years with its own timing and size" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/cyclical-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/main/docs/static/cyclical-dark.svg">
+  <img alt="Two stacked panels over twelve years: three cyclical GBM price paths, and below their cycles, each lasting about four years with its own timing and size" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/main/docs/static/cyclical-light.svg" width="100%">
 </picture>
 
 Three paths over 12 years: their cycles last about four years, each with its own timing and size,
 and the prices carry them on top of the trend. Drawn with `model.transform().sth.paths(model=model)`,
 which adds the model's `cycle` below.
 **Tested:** on 2,000 paths, the cycle's standard deviation is `amplitude`, its autocorrelation is
-$\rho^k\cos(\lambda k)$ at a quarter, one and two years, and the mean price is $S_0e^{\mu t}$.
+$`\rho^k\cos(\lambda k)`$ at a quarter, one and two years, and the mean price is $`S_0e^{\mu t}`$.
 
 <a name="bates"></a>
 
@@ -490,17 +490,17 @@ What the code does each step: Heston's step, plus Merton's compensated jump (Δ 
 \log S_k = \log S_{k-1} + \big(r - \tfrac{1}{2}v^+\big)\Delta + \sqrt{v^+\Delta}\,Z^S_k + J_k - \lambda\bar{k}\Delta
 ```
 
-with $v^+$ and $Z^S_k$ as in [Heston](#heston) and $J_k$, $\bar{k}$ as in [Merton](#merton). The jumps
-are compensated, so $E[S_T] = S_0e^{rT}$ whatever the jump parameters.
+with $`v^+`$ and $`Z^S_k`$ as in [Heston](https://github.com/ActurialCapital/synthetica#heston) and $`J_k`$, $`\bar{k}`$ as in [Merton](https://github.com/ActurialCapital/synthetica#merton). The jumps
+are compensated, so $`E[S_T] = S_0e^{rT}`$ whatever the jump parameters.
 
 It takes Heston's parameters (`rf`, `kappa`, `theta`, `nu`, `rho`, `vol0`, `start_value`, by position or
 keyword) and Merton's jumps as keywords:
 
 | Parameter | Meaning | Default |
 |---|---|---|
-| `lmbda` | $\lambda$, expected number of jumps per year | `1.0` |
-| `jump_mu` | $\mu_J$, mean jump size, in log | `-0.05` |
-| `var` | $v_J$, variance of the jump size, in log | `0.01` |
+| `lmbda` | $`\lambda`$, expected number of jumps per year | `1.0` |
+| `jump_mu` | $`\mu_J`$, mean jump size, in log | `-0.05` |
+| `var` | $`v_J`$, variance of the jump size, in log | `0.01` |
 
 `variance` holds Heston's variance behind each step. `matrix` and `copula` tie the price shocks
 across paths, as in Heston; the jumps stay independent. With one seed, `Bates` is `Heston`'s path
@@ -516,14 +516,14 @@ heston = sth.Heston(**kw).transform()  # same seed: the same paths without the j
 ```
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/bates-dark.svg">
-  <img alt="Two stacked panels over three years: two Bates price paths with their jumps marked as dots, ten each, and below their variance, which swings from zero to five times its long-run level" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/bates-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/main/docs/static/bates-dark.svg">
+  <img alt="Two stacked panels over three years: two Bates price paths with their jumps marked as dots, ten each, and below their variance, which swings from zero to five times its long-run level" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/main/docs/static/bates-light.svg" width="100%">
 </picture>
 
 The dots are each path's ten jumps, as many as λ = 4 a year gives in three years; the variance below
 swings from zero to five times θ, and the paths end far apart (75 and 137). Drawn with
 `bates.sth.paths(model=model)`.
-**Tested:** `test_bates_mean` checks, with 25 jumps a year, that $E[S_T] = S_0e^{rT}$, and
+**Tested:** `test_bates_mean` checks, with 25 jumps a year, that $`E[S_T] = S_0e^{rT}`$, and
 `test_combined_models` that `Bates / Heston` equals `Merton / GeometricBrownianMotion` path by path
 with one seed.
 
@@ -539,15 +539,15 @@ as energy.
 \log S_k = \log H_k + A\big(\cos(2\pi\omega(t_k - \text{peak})) - \cos(2\pi\omega\,\text{peak})\big)
 ```
 
-with $H_k$ Heston's price for the same seed and the season as in [Seasonal](#seasonal). The season
-is not random, so $E[S_t] = S_0e^{rt}$ times the seasonal factor.
+with $`H_k`$ Heston's price for the same seed and the season as in [Seasonal](https://github.com/ActurialCapital/synthetica#seasonal). The season
+is not random, so $`E[S_t] = S_0e^{rt}`$ times the seasonal factor.
 
 It takes Heston's parameters, by position or keyword, and Seasonal's as keywords:
 
 | Parameter | Meaning | Default |
 |---|---|---|
-| `amplitude` | $A$, the seasonal swing of the log price | `0.1` |
-| `omega` | $\omega$, seasonal cycles per year | `1.0` |
+| `amplitude` | $`A`$, the seasonal swing of the log price | `0.1` |
+| `omega` | $`\omega`$, seasonal cycles per year | `1.0` |
 | `peak` | when in the cycle the season is highest, in years from the start | `0.0` |
 
 `variance` holds Heston's variance; `matrix` and `copula` act as in Heston.
@@ -561,11 +561,11 @@ variance = model.variance
 ```
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/seasonal-heston-dark.svg">
-  <img alt="A band of 400 seasonal Heston price paths over three years with the exact mean peaking every year" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/seasonal-heston-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/main/docs/static/seasonal-heston-dark.svg">
+  <img alt="A band of 400 seasonal Heston price paths over three years with the exact mean peaking every year" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/main/docs/static/seasonal-heston-light.svg" width="100%">
 </picture>
 
-The exact mean (orange) peaks every year around Heston's trend $S_0e^{rt}$, and the band holds the
+The exact mean (orange) peaks every year around Heston's trend $`S_0e^{rt}`$, and the band holds the
 middle 90% of 400 paths. Drawn with `prices.sth.fan(mean=...)`.
 **Tested:** `test_combined_models` checks that `SeasonalHeston / Heston` equals
 `Seasonal / GeometricBrownianMotion` path by path with one seed.
@@ -582,15 +582,15 @@ across business cycles whose calm and volatile stretches do not follow the cycle
 \log S_k = \log H_k + c_k - c_0 - A^2\big(1 - \varrho^{k}\cos(\lambda k)\big)
 ```
 
-with $H_k$ Heston's price for the same seed and $c_k$ the cycle as in [Cyclical](#cyclical), whose
-damping is written $\varrho = 2^{-\Delta/\text{halflife}}$ here to keep $\rho$ for Heston. The cycle's
-lift is taken out, so $E[S_t] = S_0e^{rt}$.
+with $`H_k`$ Heston's price for the same seed and $`c_k`$ the cycle as in [Cyclical](https://github.com/ActurialCapital/synthetica#cyclical), whose
+damping is written $`\varrho = 2^{-\Delta/\text{halflife}}`$ here to keep $`\rho`$ for Heston. The cycle's
+lift is taken out, so $`E[S_t] = S_0e^{rt}`$.
 
 It takes Heston's parameters, by position or keyword, and Cyclical's as keywords:
 
 | Parameter | Meaning | Default |
 |---|---|---|
-| `amplitude` | $A$, the cycle's typical size in log price | `0.15` |
+| `amplitude` | $`A`$, the cycle's typical size in log price | `0.15` |
 | `period` | the typical length of one cycle, in years | `4.0` |
 | `halflife` | how long a cycle keeps its shape, in years | `3.0` |
 
@@ -606,8 +606,8 @@ cycle, variance = model.cycle, model.variance
 ```
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/cyclical-heston-dark.svg">
-  <img alt="Three stacked panels over twelve years: three cyclical Heston price paths, each path's own variance in bursts, and their cycles of about four years" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/cyclical-heston-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/main/docs/static/cyclical-heston-dark.svg">
+  <img alt="Three stacked panels over twelve years: three cyclical Heston price paths, each path's own variance in bursts, and their cycles of about four years" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/main/docs/static/cyclical-heston-light.svg" width="100%">
 </picture>
 
 Three paths over 12 years: each has its own variance (middle), in bursts up to 0.2–0.28, and its own
@@ -627,8 +627,8 @@ seasonal strategy against sudden moves, such as a stop that cannot fill at its l
 \log S_k = \log M_k + A\big(\cos(2\pi\omega(t_k - \text{peak})) - \cos(2\pi\omega\,\text{peak})\big)
 ```
 
-with $M_k$ Merton's price for the same seed. The jumps are compensated and the season is not
-random, so $E[S_t] = 100\,e^{\mu t}$ times the seasonal factor.
+with $`M_k`$ Merton's price for the same seed. The jumps are compensated and the season is not
+random, so $`E[S_t] = 100\,e^{\mu t}`$ times the seasonal factor.
 
 It takes Merton's parameters (`mu`, `sigma`, `lmbda`, `jump_mu`, `var`, by position or keyword) and
 Seasonal's `amplitude`, `omega` and `peak` as keywords, with Seasonal's defaults.
@@ -642,8 +642,8 @@ prices = model.transform()
 ```
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/seasonal-merton-dark.svg">
-  <img alt="Two seasonal Merton price paths over three years that peak every year and drop at their jumps, marked as dots" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/seasonal-merton-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/main/docs/static/seasonal-merton-dark.svg">
+  <img alt="Two seasonal Merton price paths over three years that peak every year and drop at their jumps, marked as dots" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/main/docs/static/seasonal-merton-light.svg" width="100%">
 </picture>
 
 Both paths rise and fall with the season every year and drop at their jumps (15 and 12 in three
@@ -663,8 +663,8 @@ strategy across cycles of variable length when single days can gap.
 \log S_k = \log M_k + c_k - c_0 - A^2\big(1 - \varrho^{k}\cos(\lambda k)\big)
 ```
 
-with $M_k$ Merton's price for the same seed and $c_k$ the cycle as in [Cyclical](#cyclical). The
-jumps are compensated and the cycle's lift is taken out, so $E[S_t] = 100\,e^{\mu t}$.
+with $`M_k`$ Merton's price for the same seed and $`c_k`$ the cycle as in [Cyclical](https://github.com/ActurialCapital/synthetica#cyclical). The
+jumps are compensated and the cycle's lift is taken out, so $`E[S_t] = 100\,e^{\mu t}`$.
 
 It takes Merton's parameters, by position or keyword, and Cyclical's `amplitude`, `period` and
 `halflife` as keywords, with Cyclical's defaults. `cycle` holds the cycle behind each row; `matrix`
@@ -679,8 +679,8 @@ prices, cycle = model.transform(), model.cycle
 ```
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/cyclical-merton-dark.svg">
-  <img alt="Two stacked panels over twelve years: three cyclical Merton price paths with their jumps marked as dots, about one a year each, and below their cycles of about four years" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/cyclical-merton-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/main/docs/static/cyclical-merton-dark.svg">
+  <img alt="Two stacked panels over twelve years: three cyclical Merton price paths with their jumps marked as dots, about one a year each, and below their cycles of about four years" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/main/docs/static/cyclical-merton-light.svg" width="100%">
 </picture>
 
 Each path has its own cycle (below) and about one jump a year (11, 11 and 10 in 12 years, dots),
@@ -700,7 +700,7 @@ level. It is also available as `sth.OrnsteinUhlenbeck` and `sth.CAR`.
 dX_t = \kappa\,(\mu - X_t)\,dt + \sigma\, dW_t
 ```
 
-What the code does each step (exact, Δ = `delta`, $\varepsilon_k \sim N(0, 1)$, $X_0$ = `start_value`):
+What the code does each step (exact, Δ = `delta`, $`\varepsilon_k \sim N(0, 1)`$, $`X_0`$ = `start_value`):
 
 ```math
 X_k = \mu + (X_{k-1} - \mu)\,e^{-\kappa\Delta} + \sigma\sqrt{\frac{-\operatorname{expm1}(-2\kappa\Delta)}{2\kappa}}\;\varepsilon_k
@@ -731,8 +731,8 @@ expected = 0.5 + (1.0 - 0.5) * np.exp(-kappa * np.arange(1, 121) / 252)  # mu + 
 ```
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/ou-dark.svg">
-  <img alt="A band of 300 mean-reverting paths over 120 trading days, all starting at 1.0 and closing on mu = 0.5 along the expected path" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/ou-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/main/docs/static/ou-dark.svg">
+  <img alt="A band of 300 mean-reverting paths over 120 trading days, all starting at 1.0 and closing on mu = 0.5 along the expected path" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/main/docs/static/ou-light.svg" width="100%">
 </picture>
 
 300 paths start at 1.0; their mean follows the expected path μ + (x₀ − μ)e^(−κt), closing half the
@@ -753,7 +753,7 @@ variance process inside Heston).
 dr_t = \kappa\,(\mu - r_t)\,dt + \sigma\sqrt{r_t}\, dW_t
 ```
 
-What the code does each step (Euler with full truncation, Lord et al. 2010, Δ = `delta`, $x^+ = \max(x, 0)$, $\varepsilon_k \sim N(0, 1)$):
+What the code does each step (Euler with full truncation, Lord et al. 2010, Δ = `delta`, $`x^+ = \max(x, 0)`$, $`\varepsilon_k \sim N(0, 1)`$):
 
 ```math
 \tilde r_k = \tilde r_{k-1} + \kappa\,\big(\mu - \tilde r_{k-1}^{+}\big)\,\Delta + \sigma\sqrt{\tilde r_{k-1}^{+}}\,\sqrt{\Delta}\;\varepsilon_k, \qquad r_k = \tilde r_k^{+}
@@ -784,8 +784,8 @@ rates = sth.CIR(5 * 252, 500, start_value=0.05, mu=0.03, kappa=0.8, sigma=0.3, s
 ```
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/cir-dark.svg">
-  <img alt="A band of 500 CIR rate paths over 5 years with the Feller condition violated: the lower edge of the 5 to 95 percent band sits at zero, and the exact mean decays from 5% to 3% above the median" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/cir-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/main/docs/static/cir-dark.svg">
+  <img alt="A band of 500 CIR rate paths over 5 years with the Feller condition violated: the lower edge of the 5 to 95 percent band sits at zero, and the exact mean decays from 5% to 3% above the median" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/main/docs/static/cir-light.svg" width="100%">
 </picture>
 
 Over 500 paths the mean decays from 5% to 3% as μ + (r₀ − μ)e^(−κt), and the band's lower edge sits
@@ -827,8 +827,8 @@ acf = [x.autocorr(k) for k in range(1, 16)]  # sample ACF, lags 1-15
 ```
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/ar-dark.svg">
-  <img alt="300 steps of an AR(2) signal with ar = [1.2, -0.7], swinging up and down in irregular cycles of about eight steps" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/ar-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/main/docs/static/ar-dark.svg">
+  <img alt="300 steps of an AR(2) signal with ar = [1.2, -0.7], swinging up and down in irregular cycles of about eight steps" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/main/docs/static/ar-light.svg" width="100%">
 </picture>
 
 This AR(2) has complex roots, so the signal swings in irregular cycles of about 8 steps: its
@@ -884,13 +884,13 @@ y_tanh = sth.NARMA(300, stabilize='tanh', seed=7).transform()  # bounded in (-1,
 ```
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/narma-dark.svg">
-  <img alt="300 steps of a NARMA-10 output that hovers around 0.4 and climbs to about 0.95 near step 55" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/narma-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/main/docs/static/narma-dark.svg">
+  <img alt="300 steps of a NARMA-10 output that hovers around 0.4 and climbs to about 0.95 near step 55" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/main/docs/static/narma-light.svg" width="100%">
 </picture>
 
 The output hovers near 0.4; a run of large inputs around steps 35–55 lifts it to about 0.95 before it
 settles back. Drawn with `y.sth.paths()`.
-**Tested:** with `a=[0, 0, 1, 0]` the output is u(k − n + 1)·u(k), whose autocorrelation is 3/7 at lag n − 1 and 0 at lag n, and with n = 1 a `matrix` or `copula` passes its Kendall's τ to the outputs; 10,000-step NARMA-10 paths stay finite with `'redraw'` (alone, with a matrix, with a vine copula) and inside (−1, 1) with `'tanh'`.
+**Tested:** with `a=[0, 0, 1, 0]` the output is u(k − n + 1)·u(k), whose autocorrelation is 3/7 at lag n − 1 and 0 at lag n, and with n = 1 a `matrix` or `copula` passes its Kendall's τ to the outputs; 10,000-step NARMA-10 paths stay finite with `'redraw'` (alone, with a matrix, with a vine copula) and inside (−1, 1) with `'tanh'`; three coefficients, an unknown `stabilize`, and paths still infinite after 100 redraws raise.
 
 ## Dependence across paths
 
@@ -900,13 +900,13 @@ settles back. Drawn with `y.sth.paths()`.
   dependence: correlated on average, but with no tail dependence, so extreme days become close to
   independent. Use it when a correlation is all you need.
 - `copula`: any copula object with one dimension per path, such as a pyvinecopulib `Bicop`
-  (2 paths) or `Vinecop` (any number); see [What `copula` accepts](#what-copula-accepts). Its draws become the shocks, so the paths share its dependence, tails included: a Clayton
+  (2 paths) or `Vinecop` (any number); see [What `copula` accepts](https://github.com/ActurialCapital/synthetica#what-copula-accepts). Its draws become the shocks, so the paths share its dependence, tails included: a Clayton
   copula makes paths crash together (lower tail), a Gumbel copula makes them rally together
   (upper tail). Use it when joint extremes matter, for example to stress a pair or a basket.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/matrix-paths-dark.svg">
-  <img alt="Three side-by-side panels of two GBM price paths over two years with the same first leg: at correlation -0.8 the second leg mirrors the first, at 0 it ignores it, at +0.8 it follows it" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/matrix-paths-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/main/docs/static/matrix-paths-dark.svg">
+  <img alt="Three side-by-side panels of two GBM price paths over two years with the same first leg: at correlation -0.8 the second leg mirrors the first, at 0 it ignores it, at +0.8 it follows it" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/main/docs/static/matrix-paths-light.svg" width="100%">
 </picture>
 
 With one seed, leg 1 is the same in every panel, and leg 2 is ρ times leg 1's shock plus
@@ -925,8 +925,8 @@ A matrix only sets how much the legs move together on average. A copula also set
 on extreme days:
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/copula-paths-dark.svg">
-  <img alt="Two side-by-side panels of two GBM price paths over two years with the same Kendall tau of 0.6 and the same first leg: with a Gaussian copula the legs crash together on 13 days, with a Clayton copula on 19" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/copula-paths-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/main/docs/static/copula-paths-dark.svg">
+  <img alt="Two side-by-side panels of two GBM price paths over two years with the same Kendall tau of 0.6 and the same first leg: with a Gaussian copula the legs crash together on 13 days, with a Clayton copula on 19" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/main/docs/static/copula-paths-light.svg" width="100%">
 </picture>
 
 Both panels have Kendall's τ = 0.6 and the same leg 1, and leg 2 comes from the same random draw
@@ -960,8 +960,8 @@ synthetic = sth.GeometricBrownianMotion(len(returns), 2, seed=1).transform(copul
 The rank view shows the same thing on 2,000 days: each dot is one day's pair of return ranks.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/dependence-dark.svg">
-  <img alt="Two scatter plots of the return ranks of two paths with the same Kendall tau of 0.6: with a Gaussian matrix the worst days are shared 45 times in 99, with a Clayton copula 84 times" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/dependence-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/main/docs/static/dependence-dark.svg">
+  <img alt="Two scatter plots of the return ranks of two paths with the same Kendall tau of 0.6: with a Gaussian matrix the worst days are shared 45 times in 99, with a Clayton copula 84 times" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/main/docs/static/dependence-light.svg" width="100%">
 </picture>
 
 Of path 1's 99 worst days (its worst 5%), 45 are also among path 2's worst with the matrix, and 84
@@ -973,8 +973,8 @@ legs 2 and 3, and legs 1 and 3 are independent given leg 2 (`pv.Bicop()` is the 
 copula).
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/vine-paths-dark.svg">
-  <img alt="Three scatter plots of the return ranks of a three-leg vine: legs 1 and 2 share their worst days, legs 2 and 3 their best days, and legs 1 and 3 neither much" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/vine-paths-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/main/docs/static/vine-paths-dark.svg">
+  <img alt="Three scatter plots of the return ranks of a three-leg vine: legs 1 and 2 share their worst days, legs 2 and 3 their best days, and legs 1 and 3 neither much" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/main/docs/static/vine-paths-light.svg" width="100%">
 </picture>
 
 Over 2,000 days, legs 1 and 2 (Clayton) share their crashes: 77 of their 99 worst days in common,
@@ -1013,7 +1013,7 @@ class Statsmodels:
         self.copula = copula
 
     def sample(self, n, seeds):
-        return self.copula.rvs(n, rng=np.random.default_rng(seeds))
+        return self.copula.rvs(n, rng=np.random.default_rng(seeds))  # statsmodels < 0.15: random_state=
 
 
 class Empirical:
@@ -1065,9 +1065,9 @@ unchanged, and with the same seed they are the same legs: the matched null.
 s_{k,t} = w_k \cdot \log P_t, \qquad s_{k,t} - L_{k,t-1} = \phi_k\,(s_{k,t-1} - L_{k,t-1}) + e_{k,t}, \qquad \phi_k = 2^{-1/h_k}
 ```
 
-What the code does each step: the legs close the share $1 - \phi_k$ of each spread's gap to its
-level at the step before, so the equation holds exactly, with $e_{k,t}$ the spread's own shock in
-the model's output. The correction uses the spreads and the level up to $t - 1$ only: each leg's
+What the code does each step: the legs close the share $`1 - \phi_k`$ of each spread's gap to its
+level at the step before, so the equation holds exactly, with $`e_{k,t}`$ the spread's own shock in
+the model's output. The correction uses the spreads and the level up to $`t - 1`$ only: each leg's
 return changes by a term known one step ahead, so there is no look-ahead, and the legs' shocks, and
 their copula, stay as the model drew them. The legs not in `fixed` share each correction in the
 smallest way that moves only its own spread. The level models (`MeanReverting`, `CIR`,
@@ -1075,9 +1075,9 @@ smallest way that moves only its own spread. The level models (`MeanReverting`, 
 
 | Keyword argument | Meaning | Default |
 |---|---|---|
-| `cointegrate` | $h$, each spread's half-life in steps: one value, one per spread, one per row (a break), or one per row and spread; `np.inf` for no pull | |
-| `weights` | $w$, one row per spread and one column per path: the weights on the log prices (`[1, -0.7]` is a pair with a hedge ratio of 0.7) | every path against the first |
-| `level` | $L$, the level each spread reverts to: one value, one per spread, one per row (a moving level, such as a random walk), or one per row and spread | each spread's value just before its first finite half-life |
+| `cointegrate` | $`h`$, each spread's half-life in steps: one value, one per spread, one per row (a break), or one per row and spread; `np.inf` for no pull | |
+| `weights` | $`w`$, one row per spread and one column per path: the weights on the log prices (`[1, -0.7]` is a pair with a hedge ratio of 0.7) | every path against the first |
+| `level` | $`L`$, the level each spread reverts to: one value, one per spread, one per row (a moving level, such as a random walk), or one per row and spread | each spread's value just before its first finite half-life |
 | `fixed` | paths that never move, such as a market index or an ETF | none |
 
 After `transform`, `model.spreads` holds the spreads behind each row (`None` after a call without
@@ -1085,8 +1085,8 @@ After `transform`, `model.spreads` holds the spreads behind each row (`None` aft
 starts late does not first pull back to where the spread began. A `level` with one value per row,
 such as a random walk, gives a spread that reverts to a level that itself wanders (partial
 cointegration); the pull uses yesterday's level, so this has no look-ahead either. When a spread's
-shocks have a mean $d$ per step (legs with different drifts, or weights that do not sum to 0), it
-reverts to $L + d/(1 - \phi)$ instead of $L$.
+shocks have a mean $`d`$ per step (legs with different drifts, or weights that do not sum to 0), it
+reverts to $`L + d/(1 - \phi)`$ instead of $`L`$.
 
 ```python
 import numpy as np
@@ -1107,8 +1107,8 @@ The same maths works on any price table, such as real prices: `prices, spreads =
 sth.cointegrate(legs, halflife=20)`, with `weights`, `level` and `fixed` as above.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/cointegrated-dark.svg">
-  <img alt="Two stacked panels over two years: two GBM legs made cointegrated with a 20-day half-life, which move together, and below their log spread, which stays within 0.23 of zero" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/cointegrated-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/main/docs/static/cointegrated-dark.svg">
+  <img alt="Two stacked panels over two years: two GBM legs made cointegrated with a 20-day half-life, which move together, and below their log spread, which stays within 0.23 of zero" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/main/docs/static/cointegrated-light.svg" width="100%">
 </picture>
 
 With a 20-day half-life the spread stays within 0.23 of its level, with a standard deviation of 0.085
@@ -1138,8 +1138,8 @@ partial = sth.GeometricBrownianMotion(756, 2, seed=4).transform(cointegrate=20, 
 ```
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/cointegrated-legs-dark.svg">
-  <img alt="Two side-by-side panels over three years on the same scale: five GBM legs that wander apart from 56 to 144, and the same legs made cointegrated with a 20-day half-life, which stay together between about 80 and 125" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/cointegrated-legs-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/main/docs/static/cointegrated-legs-dark.svg">
+  <img alt="Two side-by-side panels over three years on the same scale: five GBM legs that wander apart from 56 to 144, and the same legs made cointegrated with a 20-day half-life, which stay together between about 80 and 125" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/main/docs/static/cointegrated-legs-light.svg" width="100%">
 </picture>
 
 The same five legs without and with the edge: on their own they end anywhere from 56 to 144, with
@@ -1190,10 +1190,10 @@ So each model gives the bridge what it knows:
 
 | Model | Variance per step | Jumps |
 |---|---|---|
-| `GeometricBrownianMotion`, `Seasonal` | $\sigma^2\Delta$ | none |
+| `GeometricBrownianMotion`, `Seasonal` | $`\sigma^2\Delta`$ | none |
 | `Heston` | its `variance` × Δ, step by step | none |
-| `Merton` | $\sigma^2\Delta$ | its `jumps`, overnight or at a uniform time of the session |
-| `Cyclical` | $\sigma^2\Delta + A^2(1 - \varrho^2)$, the cycle's own shock | none |
+| `Merton` | $`\sigma^2\Delta`$ | its `jumps`, overnight or at a uniform time of the session |
+| `Cyclical` | $`\sigma^2\Delta + A^2(1 - \varrho^2)`$, the cycle's own shock | none |
 | `Bates` and the other combined models | the engine's, plus the cycle's | the jumps' |
 | with `cointegrate` | the model's: the correction is known a step ahead, so the bridge is unchanged | the model's |
 | `Regimes` | each step's regime's | each step's regime's, with its copula |
@@ -1215,8 +1215,8 @@ leg1 = bars.xs("path_1", axis=1, level=1)          # one leg's Open, High, Low, 
 ```
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/ohlc-dark.svg">
-  <img alt="63 days of daily OHLC bars for the two legs of a cointegrated Bates pair, each bar a vertical line from low to high with the open ticked on the left and the close on the right; on 17 February leg 1 opens about 7% below its previous close, a jump that landed overnight" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/ohlc-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/main/docs/static/ohlc-dark.svg">
+  <img alt="63 days of daily OHLC bars for the two legs of a cointegrated Bates pair, each bar a vertical line from low to high with the open ticked on the left and the close on the right; on 17 February leg 1 opens about 7% below its previous close, a jump that landed overnight" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/main/docs/static/ohlc-light.svg" width="100%">
 </picture>
 
 Three months of a cointegrated Bates pair. Most opens sit near the previous close, with 30% of the
@@ -1227,7 +1227,7 @@ predict the rest of the day (correlation 0.006) and holds 29.4% of its variance.
 **Tested:** for GBM, Heston, Cyclical, CyclicalHeston, Merton, CyclicalMerton and Bates (100 jumps a year),
 `Regimes`, a cointegrated pair and one with a moving level,
 the overnight and open-to-close moves are uncorrelated and the overnight share is `overnight`; the
-squared log range matches Parkinson's $4\ln 2$ times the session's variance (GBM, Heston); a session jump's dip below min(open, close) and the range
+squared log range matches Parkinson's $`4\ln 2`$ times the session's variance (GBM, Heston); a session jump's dip below min(open, close) and the range
 match the exact law, a bridge on each side of a uniform jump time; the high
 and low hold the open and close, and the closes are the model's; with a matrix, the legs' overnight
 moves correlate at its ρ; with a random-walk `level` the open still does not predict the rest of the
@@ -1244,18 +1244,18 @@ regime detector against the truth.
 ```
 
 What the code does: each regime's model runs over the whole horizon in the background, on the same
-dates and paths, with its own seed. Each step keeps the log return $r^{(k)}_t$ of the regime $k_t$
+dates and paths, with its own seed. Each step keeps the log return $`r^{(k)}_t`$ of the regime $`k_t`$
 active at that step, chained from 100, so the price never gaps at a switch, and Heston's variance
 and a cycle keep running while their regime is off (Haas et al., 2004). The regimes follow a chain:
-a spell in regime $k$ lasts a geometric number of steps with mean $d_k$, then moves to regime $j$
+a spell in regime $`k`$ lasts a geometric number of steps with mean $`d_k`$, then moves to regime $`j`$
 with probability `switch[k][j]`. So the one-step transition matrix is
-$\mathrm{diag}(1 - 1/d) + \mathrm{diag}(1/d)\,S$, and the long-run share of time in $k$ is
-proportional to $\nu_k d_k$, with $\nu$ the stationary law of $S$. The chain draws from its own
+$`\mathrm{diag}(1 - 1/d) + \mathrm{diag}(1/d)\,S`$, and the long-run share of time in $`k`$ is
+proportional to $`\nu_k d_k`$, with $`\nu`$ the stationary law of $`S`$. The chain draws from its own
 stream (6) of the seed, and each regime's model gets its seed from stream 7, so other durations
 give other regimes on the same background paths.
 
 The dependence switches with the regime: with `copula={'calm': gaussian, 'crash': clayton}` (or a
-dict of matrices), the paths' shocks on a step in regime $k$ follow $k$'s copula (Rodriguez, 2007;
+dict of matrices), the paths' shocks on a step in regime $`k`$ follow $`k`$'s copula (Rodriguez, 2007;
 Okimoto, 2008); a regime left out of the dict has independent paths, and one copula or matrix
 applies to every regime. The `ohlc` bars follow each step's regime too: its variance, its jumps and
 its copula. `cointegrate` works on the joined prices.
@@ -1264,7 +1264,7 @@ its copula. `cointegrate` works on the joined prices.
 |---|---|---|
 | `models` | `{name: price model}`, all with the same `delta`; their own `length`, `num_paths`, `freq` and `seed` are not used | |
 | `durations` | `{name: mean spell in steps}`, at least 1: a Markov chain. Or `{name: law}`, whose `rvs(random_state=)` gives whole steps, at least 1: a semi-Markov chain, such as regular spells | |
-| `switch` | $S$, K × K in the order of `models` (a DataFrame by its labels): where a spell goes when it ends (zero diagonal, rows summing to 1) | any other regime, equally likely |
+| `switch` | $`S`$, K × K in the order of `models` (a DataFrame by its labels): where a spell goes when it ends (zero diagonal, rows summing to 1) | any other regime, equally likely |
 | `schedule` | the regime name of each step, instead of a chain (another `Regimes`' `regime` works as is) | |
 | `start` | the first regime | drawn from the long-run shares |
 | `shared` | one chain for every path (a market-wide regime), or one per path (independent scenarios; then no `matrix` or `copula`) | `True` |
@@ -1305,8 +1305,8 @@ prices = stress.transform(copula={'crash': clayton})   # independent legs, tied 
 ```
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/regimes-dark.svg">
-  <img alt="The example's two legs over ten years of regime-switching prices, with volatile spells shaded light grey and crash spells dark grey; the legs move together and the price never gaps at a switch" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/regimes-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/main/docs/static/regimes-dark.svg">
+  <img alt="The example's two legs over ten years of regime-switching prices, with volatile spells shaded light grey and crash spells dark grey; the legs move together and the price never gaps at a switch" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/main/docs/static/regimes-light.svg" width="100%">
 </picture>
 
 The example's market over ten years: the shaded spells are the volatile (light) and crash (dark)
@@ -1330,8 +1330,8 @@ random schedule the legs' Kendall's τ is the Gaussian's on calm days and Clayto
 and 0 for a regime left out of the dict; the open's surprise has each step's regime's variance and
 copula, and a regime's jumps keep the overnight share; the same seed repeats the prices and the
 regimes, each regime's model has its own seed, and other durations leave its path unchanged; and
-15 bad inputs raise, among them a level model, two deltas, a spell under one step, a duration law
-with an infinite mean, an unknown regime, one chain per path with a matrix or copula, and `LevyStable` with `ohlc`.
+17 bad inputs raise, among them a level model, two deltas, a spell under one step, a duration law
+with an infinite mean or one giving 0 or fractional steps, an unknown regime, one chain per path with a matrix or copula, and `LevyStable` with `ohlc`.
 
 ## Charts
 
@@ -1384,7 +1384,9 @@ in this README is one such call (`docs/save_charts.py`). plotly loads only when 
 uv run pytest
 ```
 
-The dev dependencies (pytest, statsmodels, pyvinecopulib) come with `uv sync`.
+The dev dependencies (pytest, statsmodels, pyvinecopulib) come with `uv sync`. CI runs the suite on
+Python 3.11 and 3.14, and once at the lowest versions pyproject allows (numpy 1.26), where
+pyvinecopulib, which needs numpy 2, is left out and its copula tests skip.
 
 | Model | What its test checks |
 |---|---|
@@ -1395,7 +1397,7 @@ The dev dependencies (pytest, statsmodels, pyvinecopulib) come with `uv sync`.
 | `MeanReverting` | The lag-1 coefficient matches the half-life; variance at T is σ²(1 − e^(−2κT))/(2κ); κ = 0 is an exact random walk; no unit root; `mean` must be 0. |
 | `CIR` | Mean and variance at T match the closed form with the Feller condition violated (2κμ < σ²); rates stay at or above 0; no unit root; `mean` must be 0. |
 | `AutoRegressive` | Least squares on the lags recovers the coefficients. |
-| `NARMA` | Inputs are wired right (autocorrelation 3/7 at lag n − 1, 0 at lag n); a matrix ties the inputs, not the outputs; paths stay finite with `'redraw'` (also with a matrix or a copula) and inside (−1, 1) with `'tanh'`. |
+| `NARMA` | Inputs are wired right (autocorrelation 3/7 at lag n − 1, 0 at lag n); a matrix ties the inputs, not the outputs; paths stay finite with `'redraw'` (also with a matrix or a copula) and inside (−1, 1) with `'tanh'`; bad `a` or `stabilize`, and paths still infinite after 100 redraws, raise. |
 | `Seasonal` | The mean price matches S₀e^(μt) times the seasonal factor at five dates through the cycle. |
 | `Cyclical` | The cycle has standard deviation `amplitude` and autocorrelation ρᵏcos(λk); E[S_t] = S₀e^(μt); its cycle shares no random numbers with the other models (lead-lag check against Heston). |
 | Combined models | Each is its engine's path times its ingredient: `Bates / Heston = Merton / GBM` path by path with one seed, and likewise for the other four; `Bates` keeps E[S_T] = S₀e^(r_f T) with 25 jumps a year; positional arguments reach their parameters in `Merton`, `Seasonal`, `Cyclical` and the combined models; `jumps` and `cycle` are exactly what they add to the GBM path. |
@@ -1406,8 +1408,8 @@ The dev dependencies (pytest, statsmodels, pyvinecopulib) come with `uv sync`.
 | Copula plumbing | Every model takes a copula reproducibly; `matrix` with `copula`, or a copula of the wrong dimension, raises. |
 | `cointegrate` | Every spread is an exact AR(1) with φ = 2^(−1/h), driven by its own shock in the model's output (a pair with a hedge ratio, a break, a late start, a moving level, a basket with a fixed leg, two pairs with their own half-lives); with the default weights all 10 pairs of 5 legs are; the correction at t uses the spreads and the level up to t − 1; `cointegrate=np.inf` returns the model's output; `spreads` is reset on each call; bad inputs raise (booleans, prices of 0 or infinity, a non-finite level, an ambiguous 1-D shape, positional use); the level models refuse it; every price model's `transform` shows it, `ohlc` and the rest keyword-only in its signature and help. |
 | `ohlc` | The overnight move does not predict the open-to-close move and holds the `ohlc` share (GBM, Heston, Heston from 50, Cyclical, CyclicalHeston, Merton, CyclicalMerton, Bates, `Regimes` of combined models, a cointegrated pair, a moving level); Parkinson's range matches the session's variance; a session jump's dip below min(open, close) and the range match the exact law, a bridge on each side of a uniform jump time; high and low hold open and close; with a matrix the legs' overnight moves correlate at ρ; LevyStable, `ohlc=1` and booleans are refused. |
-| `Regimes` | Each step is the active regime's own log return; the one-step transitions match `transition` within 5 SE and the time shares `shares`; a semi-Markov law gives its exact spells; `params` lists each regime's model, parameters, spell and share; the legs' Kendall's τ follows each step's regime's copula (0 for a regime left out); the bars' open surprise has each regime's variance and copula, and its jumps keep the overnight share; seeds repeat, each regime's model has its own; 15 bad inputs raise. |
-| Charts (`tests/test_plot.py`) | Each chart holds the data: one line per path with its colour and label, a model's variance, cycle and spread panels and its jump days, one shaded band per regime spell, the fan's quantiles, median and mean, the return ranks and their joint-tail corners, the joint crash days, the tail curve and its normal, the OHLC fields; dict panels side by side, a path keeping its colour and one legend entry across panels; prices from another transform than the model's last, or one regime chain per path, raise; a `mean` Series sits on its own dates; the tail curve keeps at most 2,000 points; plotly loads on the first chart, and a reload of synthetica is quiet. |
+| `Regimes` | Each step is the active regime's own log return; the one-step transitions match `transition` within 5 SE and the time shares `shares`; a semi-Markov law gives its exact spells; `params` lists each regime's model, parameters, spell and share (no spell or share with a schedule); the legs' Kendall's τ follows each step's regime's copula (0 for a regime left out); the bars' open surprise has each regime's variance and copula, and its jumps keep the overnight share; seeds repeat, each regime's model has its own; 17 bad inputs raise. |
+| Charts (`tests/test_plot.py`) | Each chart holds the data: one line per path with its colour and label, a model's variance, cycle and spread panels and its jump days, one shaded band per regime spell, the fan's quantiles, median and mean, the return ranks and their joint-tail corners, the joint crash days, the tail curve and its normal, the OHLC fields, with no weekend gaps for business-day bars; dict panels side by side for every chart, a path keeping its colour and one legend entry across panels; prices from another transform than the model's last, or one regime chain per path, raise; a `mean` Series sits on its own dates; the tail curve keeps at most 2,000 points; plotly loads on the first chart, and a reload of synthetica is quiet. |
 | Noise (`tests/test_base.py`) | `matrix` keeps each path's mean and scale and sets the correlation; a matrix that is not positive definite is repaired; the white noise cache and its setters; dates pass through, and an integer `length` gives that many dates at any `freq`. |
 
 Tolerances are about 5 standard errors of the estimate (or 5 standard deviations over seeds), so a
@@ -1423,6 +1425,10 @@ uv run pytest                                   # the test suite
 uv run --group docs python docs/save_charts.py  # regenerate the README charts (kaleido needs Chrome)
 ```
 
+A new model subclasses `BaseSynthetic` and writes `transform`; its setters clear the cached white
+noise with the `callback` decorator. `SyntheticConfig` is a dataclass of the default parameters,
+kept from 0.1.
+
 ## License
 
-BSD 3-Clause. See [`LICENSE`](https://github.com/ActurialCapital/synthetica/blob/0.4.0/LICENSE).
+BSD 3-Clause. See [`LICENSE`](https://github.com/ActurialCapital/synthetica/blob/main/LICENSE).

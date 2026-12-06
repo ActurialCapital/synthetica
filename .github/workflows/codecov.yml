@@ -6,15 +6,16 @@ jobs:
     strategy:
       matrix:
         os: [ubuntu-latest, macos-latest]
+        python: ['3.11', '3.14']  # the oldest Python supported and the newest
     env:
       OS: ${{ matrix.os }}
-      PYTHON: '3.11'
+      PYTHON: ${{ matrix.python }}
     steps:
     - uses: actions/checkout@main
     - name: Setup uv
       uses: astral-sh/setup-uv@v10.4.2
       with:
-        python-version: '3.11'
+        python-version: ${{ matrix.python }}
     - name: Generate coverage report
       run: |
         uv run --locked pytest --cov=./ --cov-report=xml:coverage/coverage.xml
@@ -28,3 +29,18 @@ jobs:
         name: codecov-umbrella
         token: ${{ secrets.CODECOV_TOKEN }}
         verbose: true
+  floors:
+    # The lowest versions pyproject allows (numpy 1.26, pandas 2.2.2, scipy 1.13.1, plotly 6.1);
+    # pyvinecopulib needs numpy 2, so it is left out and its copula tests skip
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@main
+    - name: Setup uv
+      uses: astral-sh/setup-uv@v10.4.2
+      with:
+        python-version: '3.11'
+    - name: Test at the dependency floors
+      run: |
+        uv venv
+        uv pip install --resolution lowest-direct -e ".[plot]" "pytest>=9.2" "statsmodels>=0.15"
+        .venv/bin/python -m pytest -q

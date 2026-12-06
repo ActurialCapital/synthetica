@@ -158,6 +158,10 @@ def test_ohlc():
             assert np.array_equal(getattr(tr, field), bars[field.capitalize()][leg])
     single = sth.GeometricBrownianMotion(60, seed=7).transform(ohlc=0.3)
     assert np.array_equal(single.sth.ohlc().data[0].high, single["High"])
+    # Business days leave the weekends out of the axis; calendar days keep them
+    assert not single.sth.ohlc().layout.xaxis.rangebreaks
+    weekdays = sth.GeometricBrownianMotion(60, freq="B", seed=7).transform(ohlc=0.3)
+    assert tuple(weekdays.sth.ohlc().layout.xaxis.rangebreaks[0].bounds) == ("sat", "mon")
 
 
 def test_side_by_side():
@@ -175,6 +179,18 @@ def test_side_by_side():
     for tr in fig.data:
         colors.setdefault(tr.name, set()).add(tr.line.color)
     assert colors == {"path_1": {LIGHT["series"][0]}, "path_2": {LIGHT["series"][1]}}
+
+
+@pytest.mark.parametrize("chart", ["fan", "ranks", "crashes", "tails", "ohlc"])
+def test_side_by_side_every_chart(chart):
+    # Every chart takes a dict, one titled panel per entry (the panel titles
+    # come first among the annotations; fan labels its quantiles after them)
+    prices = PRICES[["path_1", "path_2"]]
+    if chart == "ohlc":
+        prices = sth.GeometricBrownianMotion(60, 2, seed=7).transform(ohlc=0.3)
+    fig = getattr(plot, chart)({"A": prices, "B": prices})
+    assert [a.text for a in fig.layout.annotations][:2] == ["A", "B"]
+    assert {tr.xaxis for tr in fig.data} == {"x", "x2"}
 
 
 def test_reload_is_quiet():

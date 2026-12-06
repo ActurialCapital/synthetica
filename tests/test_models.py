@@ -768,3 +768,139 @@ def test_ohlc_rejects():
     with pytest.raises(ValueError):
         sth.GeometricBrownianMotion(100, 2, seed=1).transform(ohlc=1)
 
+
+
+GAUSS = pv.Bicop(family=pv.families.gaussian, parameters=np.array([[0.7]]))
+TAU = {"gauss": 2 / np.pi * np.arcsin(0.7), "clayton": 3 / (3 + 2)}
+
+
+def market(**kw):
+    """A calm GBM, a volatile Heston and a crashing Merton."""
+    models = {
+        "calm": sth.GeometricBrownianMotion(sigma=0.1),
+        "volatile": sth.Heston(rho=-0.7),
+        "crash": sth.Merton(sigma=0.25, lmbda=25, jump_mu=-0.03, var=0.02**2, mu=-0.2),
+    }
+    return sth.Regimes(models, **{"durations": {"calm": 50, "volatile": 20, "crash": 5}, **kw})
+
+
+def test_regimes_splice():
+    # Each step is the active regime's own step: its model's log return, run over
+    # the whole horizon in the background, chained from 100 (no gap at a switch)
+    r = market(length=2000, num_paths=3, seed=1)
+    steps = log_returns(r.transform())
+    for name, m in r.models.items():
+        on = (r.regime == name).to_numpy()
+        assert on.sum() > 50
+        own = log_returns(m.transform(), getattr(m, "start_value", 100.0))
+        assert np.allclose(steps[on], own[on], rtol=0, atol=1e-12)
+    # Heston's variance ran on through the other regimes
+    assert r.models["volatile"].variance.shape == (2000, 3)
+    pd.testing.assert_frame_equal(r.transform(cointegrate=np.inf), r.transform())
+
+
+def test_regimes_chain():
+    # Markov: each step stays with probability 1 - 1/d, else moves as `switch`
+    # says, so the one-step transitions match `transition` (within 5 SE)
+    gbm = sth.GeometricBrownianMotion
+    r = sth.Regimes({"a": gbm(), "b": gbm(), "c": gbm()}, durations={"a": 20, "b": 8, "c": 4},
+                    switch=[[0, 1, 0], [0.75, 0, 0.25], [0, 1, 0]], shared=False, length=2000, num_paths=100, seed=3)
+    r.transform()
+    codes = np.stack([r.regime[c].cat.codes.to_numpy() for c in r.regime])
+    counts = np.zeros((3, 3))
+    np.add.at(counts, (codes[:, :-1].ravel(), codes[:, 1:].ravel()), 1)
+    n, p = counts.sum(axis=1, keepdims=True), r.transition.to_numpy()
+    assert (np.abs(counts / n - p) <= 5 * np.sqrt(p * (1 - p) / n)).all()
+    # Started from the long-run shares, the chain spends them in each regime
+    assert np.allclose(np.bincount(codes.ravel()) / codes.size, r.shares, atol=0.02)
+    # Semi-Markov: each spell lasts a draw from its law (here always 5 steps, then 3)
+    r = sth.Regimes({"a": gbm(), "b": gbm()}, durations={"a": stats.randint(5, 6), "b": stats.randint(3, 4)},
+                    start="a", length=100, seed=4)
+    r.transform()
+    assert r.regime.tolist() == (["a"] * 5 + ["b"] * 3) * 12 + ["a"] * 4
+    assert r.transition is None
+    # A switch DataFrame is read by its labels, in any order
+    switch = pd.DataFrame([[0, 1, 0], [0.75, 0, 0.25], [0, 1, 0]], index=list("abc"), columns=list("abc"))
+    kw = dict(durations={"a": 20, "b": 8, "c": 4}, length=10)
+    as_list = sth.Regimes({"a": gbm(), "b": gbm(), "c": gbm()}, switch=switch.to_numpy(), **kw)
+    shuffled = sth.Regimes({"a": gbm(), "b": gbm(), "c": gbm()}, switch=switch.loc[list("cab"), list("bca")], **kw)
+    pd.testing.assert_frame_equal(shuffled.transition, as_list.transition)
+
+
+def test_regimes_copula():
+    # The dependence switches with the regime: on calm steps the legs' returns
+    # carry the Gaussian copula's tau, on crash steps Clayton's; a regime left
+    # out of the dict has independent legs
+    gbm = sth.GeometricBrownianMotion
+    schedule = np.where(np.random.default_rng(0).random(20_000) < 0.5, "calm", "crash")
+    r = sth.Regimes({"calm": gbm(), "crash": gbm(sigma=0.4)}, schedule=schedule, length=20_000, num_paths=2, seed=5)
+    for copula, truth in (({"calm": GAUSS, "crash": CLAYTON}, TAU), ({"crash": CLAYTON}, {**TAU, "gauss": 0})):
+        steps = log_returns(r.transform(copula=copula))
+        for name, family in (("calm", "gauss"), ("crash", "clayton")):
+            on = schedule == name
+            assert abs(stats.kendalltau(*steps[on].T)[0] - truth[family]) < 0.03
+
+
+def test_regimes_bars():
+    # The bars follow each step's regime. The open's surprise, the open less the
+    # bridge's mean c0 + overnight (c1 - c0), is the bridge's own draw: it has
+    # the regime's variance and the regime's copula
+    gbm = sth.GeometricBrownianMotion
+    T = 20_000
+    schedule = np.where(np.random.default_rng(1).random(T) < 0.5, "calm", "wild")
+    r = sth.Regimes({"calm": gbm(sigma=0.1), "wild": gbm(sigma=0.4)}, schedule=schedule, length=T, num_paths=2, seed=6)
+    bars = r.transform(copula={"calm": GAUSS, "wild": CLAYTON}, ohlc=OVERNIGHT)
+    night, day = night_and_day(bars)
+    surprise = night - OVERNIGHT * (night + day)
+    for name, family in (("calm", "gauss"), ("wild", "clayton")):
+        on = schedule == name
+        var = OVERNIGHT * (1 - OVERNIGHT) * r.models[name].sigma**2 * r.delta
+        assert abs(surprise[on].var() / var - 1) < 0.05
+        assert abs(stats.kendalltau(*surprise[on].T)[0] - TAU[family]) < 0.03
+    # Jumps of each regime's size: the overnight move keeps the `overnight`
+    # share of the step's variance only if the bridge splits each regime's
+    # jumps with that regime's jump variance
+    jumpy = dict(sigma=0.1, lmbda=252, jump_mu=0.0)
+    r = sth.Regimes({"small": sth.Merton(**jumpy, var=0.0001), "big": sth.Merton(**jumpy, var=0.01)},
+                    schedule=np.where(schedule == "calm", "small", "big"), length=T, num_paths=2, seed=7)
+    night, day = night_and_day(r.transform(ohlc=OVERNIGHT))
+    on = schedule != "calm"
+    assert abs(night[on].var() / (night + day)[on].var() - OVERNIGHT) < 0.03
+
+
+def test_regimes_seed():
+    state = np.random.get_state()[1].copy()
+    a, b = market(length=300, num_paths=2, seed=1), market(length=300, num_paths=2, seed=1)
+    pd.testing.assert_frame_equal(a.transform(), b.transform())
+    pd.testing.assert_series_equal(a.regime, b.regime)
+    assert not a.transform().equals(market(length=300, num_paths=2, seed=2).transform())
+    assert np.array_equal(np.random.get_state()[1], state)
+    # Each regime's model has its own seed, whatever the chain: other durations
+    # keep the same background paths
+    assert len({m.seed for m in a.models.values()}) == 3
+    c = market(length=300, num_paths=2, seed=1, durations={"calm": 5, "volatile": 5, "crash": 5})
+    c.transform()
+    pd.testing.assert_frame_equal(c.models["volatile"].variance, a.models["volatile"].variance)
+
+
+@pytest.mark.parametrize("make, kw", [
+    (lambda: market(length=10, seed=1, schedule=["calm"] * 10), {}),          # durations and a schedule
+    (lambda: sth.Regimes({"a": sth.GeometricBrownianMotion()}), {}),          # neither
+    (lambda: sth.Regimes({"a": sth.MeanReverting()}, durations={"a": 5}), {}),  # a level model
+    (lambda: sth.Regimes({"a": sth.GeometricBrownianMotion(), "b": sth.Merton(delta=1 / 52)},
+                         durations={"a": 5, "b": 5}), {}),                    # two deltas
+    (lambda: market(durations={"calm": 5, "crash": 5}), {}),                  # a regime without a duration
+    (lambda: market(durations={"calm": 0.5, "volatile": 5, "crash": 5}), {}),  # a spell under one step
+    (lambda: market(durations={"calm": np.inf, "volatile": 5, "crash": 5}), {}),
+    (lambda: market(durations={"calm": stats.zipf(1.5), "volatile": 5, "crash": 5}, start="calm", length=10), {}),  # an infinite mean
+    (lambda: market(switch=pd.DataFrame(np.full((3, 3), 0.5) - 0.5 * np.eye(3), index=list("abc"), columns=list("abc"))), {}),
+    (lambda: market(switch=np.full((3, 3), 1 / 3)), {}),                     # a nonzero diagonal
+    (lambda: market(start="boom"), {}),
+    (lambda: market(length=10, seed=1), dict(copula={"boom": CLAYTON})),     # an unknown regime
+    (lambda: market(length=10, num_paths=2, shared=False, seed=1), dict(matrix=np.eye(2))),
+    (lambda: sth.Regimes({"a": sth.GeometricBrownianMotion()}, schedule=["b"] * 10, length=10), {}),
+    (lambda: sth.Regimes({"a": sth.LevyStable()}, durations={"a": 5}, length=10, seed=1), dict(ohlc=OVERNIGHT)),
+])
+def test_regimes_rejects(make, kw):
+    with pytest.raises(ValueError):
+        make().transform(**kw)

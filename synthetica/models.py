@@ -1,3 +1,4 @@
+import copy
 import re
 import textwrap
 
@@ -1324,7 +1325,8 @@ class Cyclical(BaseSynthetic):
 #
 # A seed has one random stream per ingredient (BaseSynthetic._rng): 0 the white
 # noise, 1 a model's own draws (Heston's shocks, the stable draws, NARMA's
-# inputs), 2 a copula's draws, 3 the cycle, 4 the jumps. Every model draws an
+# inputs), 2 a copula's draws, 3 the cycle, 4 the jumps, 5 the OHLC bars, 6 a
+# regime chain, 7 the seeds of Regimes' models. Every model draws an
 # ingredient from its own stream, so one seed gives the same ingredient in every
 # model, and no ingredient reuses another's numbers: Bates(seed=1) is
 # Heston(seed=1)'s path with Merton(seed=1)'s jumps.
@@ -1525,12 +1527,252 @@ class CyclicalMerton(_Cycle, Merton):
     """
 
 
+class Regimes(BaseSynthetic):
+    """
+    Prices that switch between price models over time (Hamilton, 1989).
+
+    Note
+    ----
+    Each regime's model runs over the whole horizon in the background, on the
+    same dates and paths; each step keeps the log return of the regime active
+    at that step, chained from 100. So the price never gaps at a switch, and
+    Heston's variance and a cycle keep running while their regime is off
+    (Haas et al., 2004). `matrix` and `copula` can switch too: on a step in
+    regime k, the paths' shocks, and the OHLC bridge's, follow k's
+    (Rodriguez, 2007; Okimoto, 2008).
+
+    The regimes follow a chain: a spell in a regime lasts a geometric number
+    of steps with mean `durations[name]` (a Markov chain), or a draw from a
+    law (semi-Markov), then moves on as `switch` says. Or `schedule` fixes the
+    regime of each step. After `transform`, `regime` holds the regime of each
+    step (the truth, which a strategy must never see) and `models` the models
+    that ran, with their `variance`, `jumps` or `cycle`.
+
+    Attributes
+    ----------
+    models : dict
+        {name: price model}: GeometricBrownianMotion, Heston, Merton,
+        LevyStable, Seasonal, Cyclical or a combined model, all with the same
+        `delta`. Their length, num_paths, freq and seed are not used.
+    durations : dict, optional
+        {name: expected spell, in steps, at least 1}: a Markov chain, which
+        stays with probability 1 - 1/d. Or {name: law}, whose
+        `rvs(random_state=)` gives whole steps, at least 1 (a semi-Markov
+        chain, such as regular spells).
+    switch : array-like, optional
+        K x K, in the order of `models` (a DataFrame by its labels): where a
+        spell goes when it ends (zero diagonal, rows summing to 1). Default:
+        any other regime, equally likely.
+    schedule : array-like, optional
+        The regime name of each step, instead of a chain (another Regimes'
+        `regime` works as is). Not with `durations`.
+    start : str, optional
+        The first regime. Default: drawn from the long-run shares, so a Markov
+        chain starts in its stationary law (a semi-Markov one nearly: its
+        first spell is not length-biased).
+    shared : bool, optional
+        One chain for every path (a market-wide regime), or one per path
+        (independent scenarios; then no `matrix` or `copula`). Default True.
+    length, num_paths, freq, seed : optional
+        As in the other models. Each regime's model gets its own seed from
+        `seed`.
+
+    Example
+    -------
+    >>> market = Regimes(
+    ...     {'calm': GeometricBrownianMotion(sigma=0.10), 'crash': Merton(sigma=0.30, lmbda=25)},
+    ...     durations={'calm': 250, 'crash': 10}, length=2520, num_paths=2, seed=1,
+    ... )
+    >>> prices = market.transform(copula={'calm': gaussian, 'crash': clayton})
+    >>> market.regime.value_counts()
+    """
+
+    def __init__(
+        self,
+        models: dict,
+        durations: dict = None,
+        switch=None,
+        schedule=None,
+        start: str = None,
+        shared: bool = True,
+        length: int | pd.DatetimeIndex = 252,
+        num_paths: int = 1,
+        freq: str = 'D',
+        seed: int = None
+    ):
+        prices = (GeometricBrownianMotion, Heston, Merton, LevyStable, Seasonal, Cyclical)
+        if not models or not all(isinstance(m, prices) for m in models.values()):
+            raise ValueError("Regimes takes {name: price model}, at least one.")
+        deltas = {m.delta for m in models.values()}
+        if len(deltas) > 1:
+            raise ValueError(f"Every regime's model needs the same delta, not {sorted(deltas)}.")
+        if (durations is None) == (schedule is None):
+            raise ValueError("Pass durations (a chain) or a schedule, one of the two.")
+        super().__init__(length=length, num_paths=num_paths, delta=deltas.pop(), freq=freq, seed=seed)
+        K = len(models)
+        if durations is not None:
+            if set(durations) != set(models):
+                raise ValueError("durations needs one entry per regime.")
+            if any(not 1 <= (d.mean() if hasattr(d, 'rvs') else d) < np.inf for d in durations.values()):
+                raise ValueError(
+                    "A duration, or a law's mean, is a finite number of steps, at least 1 (a schedule fixes the regimes)."
+                )
+        if switch is None:
+            switch = np.ones((1, 1)) if K == 1 else (1 - np.eye(K)) / (K - 1)
+        if isinstance(switch, pd.DataFrame):
+            switch = switch.reindex(index=list(models), columns=list(models))  # by name; a missing one fails below
+        switch = np.asarray(switch, dtype=float)
+        if (switch.shape != (K, K) or (switch < 0).any() or not np.allclose(switch.sum(axis=1), 1)
+                or (K > 1 and np.diag(switch).any())):
+            raise ValueError("switch is K x K in the order of models: rows summing to 1, a zero diagonal.")
+        if start is not None and start not in models:
+            raise ValueError(f"start {start!r} is not a regime.")
+        self.models = dict(models)
+        self.durations = durations
+        self.switch = switch
+        self.schedule = schedule
+        self.start = start
+        self.shared = shared
+
+    # #### The chain #### #
+
+    def _duration(self, name) -> float:
+        d = self.durations[name]
+        return d.mean() if hasattr(d, 'rvs') else float(d)
+
+    @property
+    def shares(self) -> pd.Series | None:
+        """Long-run share of time in each regime: nu_k E[D_k], nu the stationary law of `switch`."""
+        if self.durations is None:
+            return None
+        K = len(self.models)
+        a = np.vstack([self.switch.T - np.eye(K), np.ones(K)])
+        nu = np.linalg.lstsq(a, np.r_[np.zeros(K), 1.0], rcond=None)[0]
+        w = np.clip(nu, 0, None) * np.array([self._duration(name) for name in self.models])
+        return pd.Series(w / w.sum(), index=list(self.models))
+
+    @property
+    def transition(self) -> pd.DataFrame | None:
+        """A Markov chain's one-step transition matrix: diag(1 - 1/d) + diag(1/d) switch."""
+        if self.durations is None or any(hasattr(d, 'rvs') for d in self.durations.values()):
+            return None
+        leave = 1 / np.array([self._duration(name) for name in self.models])
+        return pd.DataFrame(
+            np.diag(1 - leave) + leave[:, None] * self.switch, index=list(self.models), columns=list(self.models)
+        )
+
+    @property
+    def params(self) -> pd.DataFrame:
+        """Each regime's model and parameters, with its expected duration and long-run share."""
+        shares = self.shares
+        rows = {}
+        for name, m in self.models.items():
+            row = {'model': type(m).__name__, 'sigma': m.sigma, 'delta': m.delta}
+            row.update({k: v for k, v in vars(m).items() if not k.startswith('_') and np.isscalar(v)})
+            if shares is not None:
+                row.update(duration=self._duration(name), share=shares[name])
+            rows[name] = row
+        return pd.DataFrame(rows)
+
+    def _chain(self, rng) -> np.ndarray:
+        names, K, n = list(self.models), len(self.models), self.length
+        k = names.index(self.start) if self.start is not None else rng.choice(K, p=self.shares.to_numpy())
+        out = np.empty(n, dtype=np.int64)
+        t = 0
+        while t < n:
+            d = self.durations[names[k]]
+            if hasattr(d, 'rvs'):
+                d = d.rvs(random_state=rng)
+                if d < 1 or d != int(d):
+                    raise ValueError("A duration law must give whole numbers of steps, at least 1.")
+            else:
+                d = rng.geometric(1 / d)
+            out[t:t + int(d)] = k
+            t += int(d)
+            k = rng.choice(K, p=self.switch[k])
+        return out
+
+    def _labels(self) -> np.ndarray:
+        """The regime index of each step and path (T x N)."""
+        if self.schedule is not None:
+            codes = pd.Index(list(self.models)).get_indexer(np.asarray(self.schedule))
+            if codes.shape != (self.length,) or (codes < 0).any():
+                raise ValueError("schedule needs one regime name per step.")
+            return np.repeat(codes[:, None].astype(np.int64), self.num_paths, axis=1)
+        rng = self._rng(6)  # the chain's own stream
+        if self.shared:
+            return np.repeat(self._chain(rng)[:, None], self.num_paths, axis=1)
+        return np.column_stack([self._chain(rng) for _ in range(self.num_paths)])
+
+    # #### The prices #### #
+
+    def _dependence(self, name, matrix, copula) -> tuple:
+        """Regime `name`'s matrix and copula: the one for every regime, or its entry in a dict."""
+        out = []
+        for x in (matrix, copula):
+            if isinstance(x, dict):
+                if set(x) - set(self.models):
+                    raise ValueError(f"Unknown regimes: {sorted(set(x) - set(self.models))}.")
+                x = x.get(name)
+            out.append(x)
+        return tuple(out)
+
+    def _run(self, k, name, matrix, copula) -> np.ndarray:
+        """Regime k's model, run over the whole horizon on its own seed: its log returns (T x N)."""
+        m = copy.copy(self.models[name])
+        m.__dict__.pop('white_noise', None)
+        m._length, m._num_paths = self.index, self.num_paths
+        m._seed = None if self.seed is None else int(
+            np.random.SeedSequence(self.seed, spawn_key=(7, k)).generate_state(1)[0]
+        )
+        self.models[name] = m
+        prices = m.transform(*self._dependence(name, matrix, copula)).to_numpy().reshape(m.length, -1)
+        start = np.full((1, m.num_paths), getattr(m, 'start_value', 100.0))
+        return np.diff(np.log(np.vstack([start, prices])), axis=0)
+
+    @_price_transform
+    def transform(self, matrix=None, copula=None) -> pd.Series | pd.DataFrame:
+        """
+        Generate regime-switching prices.
+
+        Parameters
+        ----------
+        matrix : pd.DataFrame or np.array, or dict, optional
+            One correlation matrix for every regime, or {name: matrix} to
+            switch the dependence with the regime (a regime left out has
+            independent paths).
+        copula : object or dict, optional
+            One copula for every regime, as in the other models, or
+            {name: copula}. A regime takes a matrix or a copula, not both.
+
+        Returns
+        -------
+        pd.Series | pd.DataFrame
+            Prices starting one step after 100.
+        """
+        if not self.shared and (matrix is not None or copula is not None):
+            raise ValueError("With one chain per path, paths in different regimes cannot share a matrix or copula.")
+        names = list(self.models)
+        self._lab = self._labels()
+        returns = np.stack([self._run(k, name, matrix, copula) for k, name in enumerate(names)])
+        self.regime = (
+            pd.Series(pd.Categorical.from_codes(self._lab[:, 0], names), index=self.index, name='regime')
+            if self.shared or self.num_paths == 1
+            else self.to_pandas(self._lab).apply(lambda c: pd.Categorical.from_codes(c, names))
+        )
+        return self.to_pandas(self.to_prices(np.take_along_axis(returns, self._lab[None], axis=0)[0]))
+
+
 def _intraday(m):
     """
-    Each step's diffusion variance, its jumps and their count (T x N), after
-    `transform`: what the OHLC bridge needs so that the open does not predict
-    the rest of the step.
+    Each step's diffusion variance, its jumps, their count and one jump's
+    variance in log (T x N), after `transform`: what the OHLC bridge needs so
+    that the open does not predict the rest of the step. With regimes, each
+    step's come from its regime's model.
     """
+    if isinstance(m, Regimes):
+        parts = zip(*(_intraday(r) for r in m.models.values()))
+        return tuple(np.take_along_axis(np.stack(p), m._lab[None], axis=0)[0] for p in parts)
     if isinstance(m, LevyStable):
         raise ValueError("ohlc needs each step's variance; LevyStable's stable steps have none.")
     shape = (m.length, m.num_paths)
@@ -1542,8 +1784,19 @@ def _intraday(m):
         # The cycle's own shock, of variance amplitude^2 (1 - rho^2) per step
         var = var + m.amplitude**2 * (1 - 0.5 ** (2 * m.delta / m.halflife))
     if isinstance(m, (Merton, _Jumps)):
-        return var, m.jumps.to_numpy().reshape(shape), m._jump_count
-    return var, np.zeros(shape), np.zeros(shape, dtype=int)
+        return var, m.jumps.to_numpy().reshape(shape), m._jump_count, np.full(shape, m.var)
+    return var, np.zeros(shape), np.zeros(shape, dtype=int), np.zeros(shape)
+
+
+def _normals(m, slices, rng, matrix, copula) -> np.ndarray:
+    """`slices` normal draws per step and path (T x slices x N), as dependent across paths as the model's shocks."""
+    if copula is not None:
+        z = norm.ppf(m._copula_uniforms(copula, m.length * slices, rng, matrix))
+    else:
+        z = rng.standard_normal((m.length * slices, m.num_paths))
+        if matrix is not None:
+            z = m.cholesky_transform(z, matrix)
+    return z.reshape(m.length, slices, m.num_paths)
 
 
 def _bars(m, prices, matrix, copula, overnight, slices=8):
@@ -1560,17 +1813,15 @@ def _bars(m, prices, matrix, copula, overnight, slices=8):
     """
     if not 0 <= overnight < 1:
         raise ValueError("ohlc (the overnight share) must be in [0, 1).")
-    var, jumps, count = _intraday(m)
+    var, jumps, count, jump_var = _intraday(m)
     shape = (m.length, m.num_paths)
     rng = m._rng(5)  # the bars' own stream
-    # The bridge's normal draws, as dependent across paths as the model's shocks
-    if copula is not None:
-        z = norm.ppf(m._copula_uniforms(copula, m.length * slices, rng, matrix))
+    if isinstance(m, Regimes) and (matrix is not None or copula is not None):
+        # Each step's draws follow its regime's matrix or copula (one chain for all paths)
+        z = np.stack([_normals(m, slices, rng, *m._dependence(name, matrix, copula)) for name in m.models])
+        z = z[m._lab[:, 0], np.arange(m.length)]
     else:
-        z = rng.standard_normal((m.length * slices, m.num_paths))
-        if matrix is not None:
-            z = m.cholesky_transform(z, matrix)
-    z = z.reshape(m.length, slices, m.num_paths)
+        z = _normals(m, slices, rng, matrix, copula)
 
     # Each of a step's n jumps lands overnight with probability `overnight`, so
     # the overnight and session jumps are independent, as Poisson arrivals are;
@@ -1578,7 +1829,6 @@ def _bars(m, prices, matrix, copula, overnight, slices=8):
     # mean total k / n and variance var k (n - k) / n
     k = rng.binomial(count, overnight)
     n = np.maximum(count, 1)
-    jump_var = getattr(m, 'var', 0.0)
     night = jumps * k / n + np.sqrt(jump_var * k * (count - k) / n) * rng.standard_normal(shape)
     day = jumps - night
 

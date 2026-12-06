@@ -9,7 +9,8 @@
 
 **synthetica** generates synthetic time series: prices, rates and signals from fifteen stochastic
 models, with seeds that reproduce exactly, dependence across paths from a correlation matrix or
-any vine copula, legs cointegrated with a known half-life, and OHLC bars around the closes. Use it
+any vine copula, legs cointegrated with a known half-life, regimes that switch between models and their
+dependence, and OHLC bars around the closes. Use it
 to test trading and forecasting code on data whose true properties you know.
 
 Each model takes an exact step where the maths allows it (GBM, Merton, Seasonal, Ornstein–Uhlenbeck) and a
@@ -18,7 +19,7 @@ it against its closed form.
 
 **Contents:** [Installation](#installation) · [Quick start](#quick-start) ·
 [How it works](#how-it-works) · [Models](#models) · [Dependence across paths](#dependence-across-paths) ·
-[Cointegration](#cointegration) · [OHLC bars](#ohlc-bars) · [Reproducibility](#reproducibility) ·
+[Cointegration](#cointegration) · [OHLC bars](#ohlc-bars) · [Regimes](#regimes) · [Reproducibility](#reproducibility) ·
 [Testing](#testing) · [Contributing](#contributing) · [License](#license)
 
 ## Installation
@@ -70,6 +71,7 @@ flowchart TD
     seed --> s3["stream 3: the cycle"]
     seed --> s4["stream 4: the jumps"]
     seed --> s5["stream 5: OHLC bars"]
+    seed --> s6["stream 6: the regime chain<br/>stream 7: each regime's seed"]
     s0 -- "default" --> ind["independent shocks"]
     s0 -- "matrix=" --> chol["Cholesky factor:<br/>Gaussian dependence"]
     s2 -- "copula=" --> cop["any copula: its sample(n, seeds),<br/>then the inverse normal CDF"]
@@ -79,6 +81,7 @@ flowchart TD
     s1 --> step
     s3 --> step
     s4 --> step
+    s6 -- "Regimes" --> step
     step --> out["prices from 100, or levels"]
     out -- "ohlc=" --> bars["open, high, low<br/>around the closes"]
     s5 --> bars
@@ -86,12 +89,12 @@ flowchart TD
     bars --> pdx
 ```
 
-Every random number comes from `seed`, split into six independent numpy streams, so the draws of
+Every random number comes from `seed`, split into eight independent numpy streams, so the draws of
 one stream never shift another's. Stream 0 is the white noise, normal with mean `mean` and standard
 deviation `sigma * sqrt(delta)`, drawn once and cached in `model.white_noise`; stream 1 holds each
 model's own draws (Heston's shocks, the stable draws, NARMA's inputs); stream 2 feeds a copula;
-stream 3 drives the cycle and stream 4 the jumps, in every model that has them, and stream 5 the
-OHLC bars. Across paths the
+stream 3 drives the cycle and stream 4 the jumps, in every model that has them, stream 5 the
+OHLC bars, and in `Regimes` stream 6 the regime chain and stream 7 each regime's model's seed. Across paths the
 noise is independent by default; `matrix` mixes it with its Cholesky factor (around `mean`, so each
 path keeps its mean and scale), and `copula` replaces it with the copula's draws, mapped through the
 inverse normal CDF to the same mean and scale. Each model then runs its own step on that noise: the
@@ -122,7 +125,8 @@ apply `matrix` or `copula` in their own way, which their sections describe.
 
 Every model takes `length` (a number of steps or a `pd.DatetimeIndex`), `num_paths` and `seed`, and
 `transform(matrix=None, copula=None)` returns a DataFrame with one column per path, or a Series for
-one path. The first row is one step after the start.
+one path. The first row is one step after the start. `Regimes` switches between the price models
+over time: see [Regimes](#regimes).
 
 <a name="gbm"></a>
 
@@ -1176,6 +1180,7 @@ So each model gives the bridge what it knows:
 | `Cyclical` | $\sigma^2\Delta + A^2(1 - \varrho^2)$, the cycle's own shock | none |
 | `Bates` and the other combined models | the engine's, plus the cycle's | the jumps' |
 | with `cointegrate` | the model's: the correction is known a step ahead, so the bridge is unchanged | the model's |
+| `Regimes` | each step's regime's | each step's regime's, with its copula |
 | `LevyStable` | not supported: its stable steps have no variance (raises an error) | |
 
 `ohlc` is in [0, 1): 0 opens at the previous close; US stocks have about 0.2 to 0.3. The level
@@ -1210,6 +1215,96 @@ and low hold the open and close, and the closes are the model's; with a matrix, 
 moves correlate at its ρ; with a random-walk `level` the open still does not predict the rest of the
 day; and LevyStable, `ohlc=1` and `ohlc=True` raise.
 
+## Regimes
+
+`Regimes` switches between price models over time: a calm, a volatile and a crashing market in one
+path, with the regime of every day known. Use it to test a strategy through regime shifts, or a
+regime detector against the truth.
+
+```math
+\log P_t = \log P_{t-1} + r^{(k_t)}_t, \qquad P(k_t = k_{t-1}) = 1 - 1/d_{k_{t-1}}
+```
+
+What the code does: each regime's model runs over the whole horizon in the background, on the same
+dates and paths, with its own seed. Each step keeps the log return $r^{(k)}_t$ of the regime $k_t$
+active at that step, chained from 100, so the price never gaps at a switch, and Heston's variance
+and a cycle keep running while their regime is off (Haas et al., 2004). The regimes follow a chain:
+a spell in regime $k$ lasts a geometric number of steps with mean $d_k$, then moves to regime $j$
+with probability `switch[k][j]`. So the one-step transition matrix is
+$\mathrm{diag}(1 - 1/d) + \mathrm{diag}(1/d)\,S$, and the long-run share of time in $k$ is
+proportional to $\nu_k d_k$, with $\nu$ the stationary law of $S$. The chain draws from its own
+stream (6) of the seed, and each regime's model gets its seed from stream 7, so other durations
+give other regimes on the same background paths.
+
+The dependence switches with the regime: with `copula={'calm': gaussian, 'crash': clayton}` (or a
+dict of matrices), the paths' shocks on a step in regime $k$ follow $k$'s copula (Rodriguez, 2007;
+Okimoto, 2008); a regime left out of the dict has independent paths, and one copula or matrix
+applies to every regime. The `ohlc` bars follow each step's regime too: its variance, its jumps and
+its copula. `cointegrate` works on the joined prices.
+
+| Argument | Meaning | Default |
+|---|---|---|
+| `models` | `{name: price model}`, all with the same `delta`; their own `length`, `num_paths`, `freq` and `seed` are not used | |
+| `durations` | `{name: mean spell in steps}`, at least 1: a Markov chain. Or `{name: law}`, whose `rvs(random_state=)` gives whole steps, at least 1: a semi-Markov chain, such as regular spells | |
+| `switch` | $S$, K × K in the order of `models` (a DataFrame by its labels): where a spell goes when it ends (zero diagonal, rows summing to 1) | any other regime, equally likely |
+| `schedule` | the regime name of each step, instead of a chain (another `Regimes`' `regime` works as is) | |
+| `start` | the first regime | drawn from the long-run shares |
+| `shared` | one chain for every path (a market-wide regime), or one per path (independent scenarios; then no `matrix` or `copula`) | `True` |
+
+After `transform`, `regime` holds the regime of each step (categorical; a DataFrame with one chain
+per path) and `models` the models that ran, with their `variance`, `jumps` or `cycle`.
+`transition` (Markov chains only), `shares` and `params` describe the chain and the models.
+`regime` is the truth: a strategy must never see it.
+
+```python
+import numpy as np
+import pyvinecopulib as pv
+import synthetica as sth
+
+gauss = pv.Bicop(family=pv.families.gaussian, parameters=np.array([[0.7]]))
+clayton = pv.Bicop(family=pv.families.clayton, parameters=np.array([[3.0]]))
+market = sth.Regimes(
+    {'calm': sth.GeometricBrownianMotion(sigma=0.10, mu=0.08),
+     'volatile': sth.Heston(rho=-0.7),
+     'crash': sth.Merton(sigma=0.25, lmbda=25, jump_mu=-0.03, var=0.02**2, mu=-0.2)},
+    durations={'calm': 250, 'volatile': 40, 'crash': 10},   # mean spell, in days
+    switch=[[0, 1, 0], [0.8, 0, 0.2], [0, 1, 0]],           # calm -> volatile -> calm or crash
+    length=2520, num_paths=2, seed=1,
+)
+bars = market.transform(copula={'calm': gauss, 'volatile': gauss, 'crash': clayton}, ohlc=0.3)
+regime = market.regime                     # 1775 calm, 726 volatile and 19 crash days
+heston = market.models['volatile']         # the model that ran, with its variance
+
+# A pair that reverts with a 20-day half-life, except in a crash
+pair = market.transform(cointegrate=np.where(regime == 'crash', np.inf, 20))
+
+# A fixed stress test: calm, a 20-day crash from day 500, calm again
+stress = sth.Regimes(
+    {'calm': sth.GeometricBrownianMotion(sigma=0.10), 'crash': sth.Merton(sigma=0.25, lmbda=25)},
+    schedule=np.repeat(['calm', 'crash', 'calm'], [500, 20, 2000]), length=2520, num_paths=2, seed=2,
+)
+prices = stress.transform(copula={'crash': clayton})   # independent legs, tied in the crash
+```
+
+Over 40,000 days of two GBM legs, Gaussian (ρ 0.7, Kendall's τ 0.494) when calm and Clayton (θ 3,
+τ 0.6) under stress, the calm days fit a Gaussian copula with ρ 0.699 and the stress days a Clayton
+with θ 2.96: when one leg is in its worst 5%, the other is too on 79% of stress days and 39% of
+calm days. All 40,000 days together fit a survival Gumbel (τ 0.537), a family in neither regime: a
+model fitted on a window that mixes regimes gets the tails wrong. Over 802 volatile spells of the
+example's chain, Heston's variance entering the spell averaged 0.039 (θ = 0.04), where a restart
+would give `vol0` = 0.0625 every time. Merton's jumps are independent across paths, so the crash
+days' returns depend less than their copula: in the example's chain they fit a Frank copula with
+τ 0.48.
+**Tested:** each step is the active regime's own log return (to 1e-12) and `cointegrate=np.inf`
+changes nothing; the one-step transitions match `transition` within 5 standard errors over 200,000
+steps, and the time in each regime matches `shares`; a semi-Markov law gives its exact spells; a `switch` DataFrame is read by its labels; on a
+random schedule the legs' Kendall's τ is the Gaussian's on calm days and Clayton's on crash days,
+and 0 for a regime left out of the dict; the open's surprise has each step's regime's variance and
+copula, and a regime's jumps keep the overnight share; the same seed repeats the prices and the
+regimes, each regime's model has its own seed, and other durations leave its path unchanged; and
+15 bad inputs raise, among them a level model, two deltas, a spell under one step, a duration law
+with an infinite mean, an unknown regime, one chain per path with a copula, and `LevyStable` with `ohlc`.
+
 ## Reproducibility
 
 `seed` fixes every random draw:
@@ -1220,7 +1315,7 @@ day; and LevyStable, `ohlc=1` and `ohlc=True` raise.
   and synthetica does not change your own `np.random` draws.
 - `seed=None` draws fresh numbers, so each new model differs. One model caches its white noise in
   `model.white_noise`, so calling `transform()` on it again repeats that noise, while its stream 1
-  to 5 draws (copula draws, cycles, jumps, bars, ...) are new on each call. Setting `seed`, `mean`, `delta` or
+  to 7 draws (copula draws, cycles, jumps, bars, regimes, ...) are new on each call. Setting `seed`, `mean`, `delta` or
   `sigma` on the model clears the cache.
 - The dates are not seeded: an integer `length` gives that many dates at `freq` (daily by default),
   ending today. Pass a `pd.DatetimeIndex` as `length` to fix them as well.
@@ -1257,6 +1352,7 @@ The dev dependencies (pytest, statsmodels, pyvinecopulib) come with `uv sync`.
 | Copula plumbing | Every model takes a copula reproducibly; `matrix` with `copula`, or a copula of the wrong dimension, raises. |
 | `cointegrate` | Every spread is an exact AR(1) with φ = 2^(−1/h), driven by its own shock in the model's output (a pair with a hedge ratio, a break, a late start, a moving level, a basket with a fixed leg, two pairs with their own half-lives); with the default weights all 10 pairs of 5 legs are; the correction at t uses the spreads and the level up to t − 1; `cointegrate=np.inf` returns the model's output; `spreads` is reset on each call; bad inputs raise (booleans, prices of 0 or infinity, a non-finite level, an ambiguous 1-D shape, positional use); the level models refuse it. |
 | `ohlc` | The overnight move does not predict the open-to-close move and holds the `ohlc` share (GBM, Heston, Cyclical, Merton, Bates, a cointegrated pair, a moving level); Parkinson's range matches the session's variance; high and low hold open and close; with a matrix the legs' overnight moves correlate at ρ; LevyStable, `ohlc=1` and booleans are refused. |
+| `Regimes` | Each step is the active regime's own log return; the one-step transitions match `transition` within 5 SE and the time shares `shares`; a semi-Markov law gives its exact spells; the legs' Kendall's τ follows each step's regime's copula (0 for a regime left out); the bars' open surprise has each regime's variance and copula, and its jumps keep the overnight share; seeds repeat, each regime's model has its own; 15 bad inputs raise. |
 | Noise (`tests/test_base.py`) | `matrix` keeps each path's mean and scale and sets the correlation; a matrix that is not positive definite is repaired; the white noise cache and its setters; dates pass through, and an integer `length` gives that many dates at any `freq`. |
 
 Tolerances are about 5 standard errors of the estimate (or 5 standard deviations over seeds), so a

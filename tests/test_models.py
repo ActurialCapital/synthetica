@@ -788,6 +788,30 @@ def test_ohlc_range(model):
     assert within(np.log(bars["High"] / bars["Low"]).to_numpy()**2 - 4 * np.log(2) * (1 - OVERNIGHT) * v, 0)
 
 
+def test_ohlc_jump_extremes():
+    # A step's session jump lands at a uniform time, with the path's own high and
+    # low on each side of it. Given each step's ends and its one jump (overnight
+    # 0 puts it in the session), the exact law is a bridge to the jump's time and
+    # another after it: the bars' dip below min(open, close) and their range
+    # match it (landing the jump at the end of one of 8 slices left them 10 and
+    # 23 standard errors short)
+    m = sth.Merton(60_000, 1, sigma=0.15, lmbda=60, jump_mu=0.03, var=1e-10, seed=1)
+    bars = m.transform(ohlc=0.0)
+    o, h, l, c = (np.log(bars[f].to_numpy()) for f in ("Open", "High", "Low", "Close"))
+    jump = m.jumps.to_numpy()
+    one = np.abs(jump - m.jump_mu) < 1e-3  # steps with one jump
+    a, b, J = o[one], c[one] - jump[one], jump[one]  # the diffusion's ends, from the previous close
+    s2 = m.sigma**2 * m.delta
+    rng = np.random.default_rng(0)
+    u = rng.random(a.size)
+    cut = a + u * (b - a) + np.sqrt(u * (1 - u) * s2) * rng.standard_normal(a.size)
+    ext = lambda a, b, tau, sign: (a + b + sign * np.sqrt((b - a)**2 - 2 * tau * np.log(rng.random(a.size)))) / 2
+    lo = np.minimum(ext(a, cut, u * s2, -1), ext(cut + J, b + J, (1 - u) * s2, -1))
+    hi = np.maximum(ext(a, cut, u * s2, 1), ext(cut + J, b + J, (1 - u) * s2, 1))
+    for x, exact in ((np.minimum(o, c)[one] - l[one], np.minimum(a, b + J) - lo), (h[one] - l[one], hi - lo)):
+        assert abs(x.mean() - exact.mean()) < 4 * np.sqrt(x.var() / x.size + exact.var() / exact.size)
+
+
 def test_ohlc_bars():
     # High and low hold the open and close; the closes are the model's; one
     # column per path under each field, or the four fields alone for one path
@@ -976,15 +1000,17 @@ def test_regimes_rejects(make, kw):
     (sth.Seasonal, {}, {0}),
     (sth.Cyclical, {}, {0, 3}),
     (sth.Merton, {}, {0, 4}),
-    (sth.CyclicalMerton, dict(ohlc=OVERNIGHT), {0, 3, 4, 5}),
+    (sth.GeometricBrownianMotion, dict(ohlc=OVERNIGHT), {0, 5}),
+    (sth.CyclicalMerton, dict(ohlc=OVERNIGHT), {0, 3, 4, 5, 8}),
     (sth.Bates, dict(copula=CLAYTON), {1, 4}),
     (lambda length, num_paths, seed: market(length=length, num_paths=num_paths, seed=seed), {}, {0, 1, 4, 6}),
-], ids=["gbm", "gbm-copula", "heston", "levy", "narma", "seasonal", "cyclical", "merton", "cyclical-merton-ohlc",
-        "bates-copula", "regimes"])
+], ids=["gbm", "gbm-copula", "heston", "levy", "narma", "seasonal", "cyclical", "merton", "gbm-ohlc",
+        "cyclical-merton-ohlc", "bates-copula", "regimes"])
 def test_streams_are_pinned(monkeypatch, make, kw, streams):
     # Each ingredient keeps the stream the README gives it (0 the white noise, 1 a
     # model's own draws, 2 a copula, 3 the cycle, 4 the jumps, 5 the bars, 6 the
-    # regime chain): renumbering one would change every seed's output
+    # regime chain, 8 the bars around a session jump): renumbering one would
+    # change every seed's output
     used = set()
     rng = sth.BaseSynthetic._rng
     monkeypatch.setattr(sth.BaseSynthetic, "_rng", lambda self, stream=0: used.add(stream) or rng(self, stream))

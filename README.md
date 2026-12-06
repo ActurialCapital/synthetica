@@ -71,7 +71,7 @@ flowchart TD
     seed --> s1["stream 1: the model's own draws<br/>variance shocks,<br/>stable draws, inputs"]
     seed --> s3["stream 3: the cycle"]
     seed --> s4["stream 4: the jumps"]
-    seed --> s5["stream 5: OHLC bars"]
+    seed --> s5["stream 5: OHLC bars<br/>stream 8: around a session jump"]
     seed --> s6["stream 6: the regime chain<br/>stream 7: each regime's seed"]
     s0 -- "default" --> ind["independent shocks"]
     s0 -- "matrix=" --> chol["Cholesky factor:<br/>Gaussian dependence"]
@@ -90,12 +90,13 @@ flowchart TD
     bars --> pdx
 ```
 
-Every random number comes from `seed`, split into eight independent numpy streams, so the draws of
+Every random number comes from `seed`, split into nine independent numpy streams, so the draws of
 one stream never shift another's. Stream 0 is the white noise, normal with mean `mean` and standard
 deviation `sigma * sqrt(delta)`, drawn once and cached in `model.white_noise`; stream 1 holds each
 model's own draws (Heston's shocks, the stable draws, NARMA's inputs); stream 2 feeds a copula;
 stream 3 drives the cycle and stream 4 the jumps, in every model that has them, stream 5 the
-OHLC bars, and in `Regimes` stream 6 the regime chain and stream 7 each regime's model's seed. Across paths the
+OHLC bars (stream 8 the bars around a session jump), and in `Regimes` stream 6 the regime chain and
+stream 7 each regime's model's seed. Across paths the
 noise is independent by default; `matrix` mixes it with its Cholesky factor (around `mean`, so each
 path keeps its mean and scale), and `copula` replaces it with the copula's draws, mapped through the
 inverse normal CDF to the same mean and scale. Each model then runs its own step on that noise: the
@@ -1168,9 +1169,11 @@ measures time by the range. It combines with `cointegrate`.
 What the code does each step: the log price from the previous close to this one is a Brownian
 bridge in the step's own variance-time. The open is the bridge at the `overnight` share of the step,
 and the high and low are its exact maximum and minimum over the session, drawn on 8 slices. Each
-jump lands at a random time: overnight with probability `overnight`, else at a random time of the
-session. The bridge's draws use the model's `matrix` or `copula`, so the legs move together within
-the step as they do from close to close, and come from their own stream (5) of the model's seed.
+jump lands overnight with probability `overnight`, else in the session: a step's session jumps land
+together at a uniform time, and the high and low are taken on each side of them. The bridge's draws
+use the model's `matrix` or `copula`, so the legs move together within the step as they do from
+close to close, and come from their own stream (5) of the model's seed; those around a session jump
+come from stream 8, so bars without one keep their draws.
 
 The bridge must use each step's true variance. If it is too small, the open already holds part of
 the step's move, and a strategy that fills at the open finds an edge that is not there. Measured
@@ -1193,7 +1196,7 @@ So each model gives the bridge what it knows:
 |---|---|---|
 | `GeometricBrownianMotion`, `Seasonal` | $\sigma^2\Delta$ | none |
 | `Heston` | its `variance` × Δ, step by step | none |
-| `Merton` | $\sigma^2\Delta$ | its `jumps`, each placed at its own random time |
+| `Merton` | $\sigma^2\Delta$ | its `jumps`, overnight or at a uniform time of the session |
 | `Cyclical` | $\sigma^2\Delta + A^2(1 - \varrho^2)$, the cycle's own shock | none |
 | `Bates` and the other combined models | the engine's, plus the cycle's | the jumps' |
 | with `cointegrate` | the model's: the correction is known a step ahead, so the bridge is unchanged | the model's |
@@ -1390,7 +1393,7 @@ The dev dependencies (pytest, statsmodels, pyvinecopulib) come with `uv sync`.
 |---|---|
 | `GeometricBrownianMotion` | Log returns have mean (μ − σ²/2)Δ and variance σ²Δ, and are normal; E[S_T] = S₀e^(μT). |
 | `Heston` | E[S_T] = S₀e^(r_f T); the realised variance follows the variance process, even with ν = 1 (variance often at zero); volatility clusters. |
-| `Merton` | E[S_T] = S₀e^(μT) with compensated jumps; step variance σ²Δ + λΔ(jump_mu² + var); jumps beyond 3 standard deviations. |
+| `Merton` | E[S_T] = S₀e^(μT) with compensated jumps; step variance σ²Δ + λΔ(jump_mu² + var); fat tails (excess kurtosis above 10, where GBM's is 0.1). |
 | `LevyStable` | Return quantiles match the stable law with scale σΔ^(1/α); with a matrix, Kendall's τ = (2/π) arcsin ρ. |
 | `MeanReverting` | The lag-1 coefficient matches the half-life; variance at T is σ²(1 − e^(−2κT))/(2κ); κ = 0 is an exact random walk; no unit root; `mean` must be 0. |
 | `CIR` | Mean and variance at T match the closed form with the Feller condition violated (2κμ < σ²); rates stay at or above 0; no unit root; `mean` must be 0. |
@@ -1398,15 +1401,15 @@ The dev dependencies (pytest, statsmodels, pyvinecopulib) come with `uv sync`.
 | `NARMA` | Inputs are wired right (autocorrelation 3/7 at lag n − 1, 0 at lag n); a matrix ties the inputs, not the outputs; paths stay finite with `'redraw'` (also with a matrix or a copula) and inside (−1, 1) with `'tanh'`. |
 | `Seasonal` | The mean price matches S₀e^(μt) times the seasonal factor at five dates through the cycle. |
 | `Cyclical` | The cycle has standard deviation `amplitude` and autocorrelation ρᵏcos(λk); E[S_t] = S₀e^(μt); its cycle shares no random numbers with the other models (lead-lag check against Heston). |
-| Combined models | Each is its engine's path times its ingredient: `Bates / Heston = Merton / GBM` path by path with one seed, and likewise for the other four; `Bates` keeps E[S_T] = S₀e^(r_f T) with 25 jumps a year. |
-| Seeds (every model) | Same seed, same output; another seed, another output; numpy's global generator untouched; right type and shape for many sizes. |
+| Combined models | Each is its engine's path times its ingredient: `Bates / Heston = Merton / GBM` path by path with one seed, and likewise for the other four; `Bates` keeps E[S_T] = S₀e^(r_f T) with 25 jumps a year; positional arguments reach their parameters in `Merton`, `Seasonal`, `Cyclical` and the combined models; `jumps` and `cycle` are exactly what they add to the GBM path. |
+| Seeds (every model) | Same seed, same output; another seed, another output; numpy's global generator untouched; right type and shape for many sizes; each ingredient draws from its documented stream, and each regime's model gets its stream-7 seed. |
 | Copula recovery | A Clayton (θ = 3) or Gumbel (θ = 2.5) copula fitted back from GBM returns: same family, θ within 8%. |
 | Copula, own innovations | `Heston`, `LevyStable` and `NARMA` outputs carry the copula's Kendall's τ. |
 | Copula column order | An uneven 3-path vine puts each pair's τ on the right paths. |
 | Copula plumbing | Every model takes a copula reproducibly; `matrix` with `copula`, or a copula of the wrong dimension, raises. |
-| `cointegrate` | Every spread is an exact AR(1) with φ = 2^(−1/h), driven by its own shock in the model's output (a pair with a hedge ratio, a break, a late start, a moving level, a basket with a fixed leg, two pairs with their own half-lives); with the default weights all 10 pairs of 5 legs are; the correction at t uses the spreads and the level up to t − 1; `cointegrate=np.inf` returns the model's output; `spreads` is reset on each call; bad inputs raise (booleans, prices of 0 or infinity, a non-finite level, an ambiguous 1-D shape, positional use); the level models refuse it. |
-| `ohlc` | The overnight move does not predict the open-to-close move and holds the `ohlc` share (GBM, Heston, Cyclical, Merton, Bates, a cointegrated pair, a moving level); Parkinson's range matches the session's variance; high and low hold open and close; with a matrix the legs' overnight moves correlate at ρ; LevyStable, `ohlc=1` and booleans are refused. |
-| `Regimes` | Each step is the active regime's own log return; the one-step transitions match `transition` within 5 SE and the time shares `shares`; a semi-Markov law gives its exact spells; the legs' Kendall's τ follows each step's regime's copula (0 for a regime left out); the bars' open surprise has each regime's variance and copula, and its jumps keep the overnight share; seeds repeat, each regime's model has its own; 15 bad inputs raise. |
+| `cointegrate` | Every spread is an exact AR(1) with φ = 2^(−1/h), driven by its own shock in the model's output (a pair with a hedge ratio, a break, a late start, a moving level, a basket with a fixed leg, two pairs with their own half-lives); with the default weights all 10 pairs of 5 legs are; the correction at t uses the spreads and the level up to t − 1; `cointegrate=np.inf` returns the model's output; `spreads` is reset on each call; bad inputs raise (booleans, prices of 0 or infinity, a non-finite level, an ambiguous 1-D shape, positional use); the level models refuse it; every price model's `transform` shows it, `ohlc` and the rest keyword-only in its signature and help. |
+| `ohlc` | The overnight move does not predict the open-to-close move and holds the `ohlc` share (GBM, Heston, Heston from 50, Cyclical, CyclicalHeston, Merton, CyclicalMerton, Bates, `Regimes` of combined models, a cointegrated pair, a moving level); Parkinson's range matches the session's variance; a session jump's dip below min(open, close) and the range match the exact law, a bridge on each side of a uniform jump time; high and low hold open and close; with a matrix the legs' overnight moves correlate at ρ; LevyStable, `ohlc=1` and booleans are refused. |
+| `Regimes` | Each step is the active regime's own log return; the one-step transitions match `transition` within 5 SE and the time shares `shares`; a semi-Markov law gives its exact spells; `params` lists each regime's model, parameters, spell and share; the legs' Kendall's τ follows each step's regime's copula (0 for a regime left out); the bars' open surprise has each regime's variance and copula, and its jumps keep the overnight share; seeds repeat, each regime's model has its own; 15 bad inputs raise. |
 | Charts (`tests/test_plot.py`) | Each chart holds the data: one line per path with its colour and label, a model's variance, cycle and spread panels and its jump days, one shaded band per regime spell, the fan's quantiles, median and mean, the return ranks and their joint-tail corners, the joint crash days, the tail curve and its normal, the OHLC fields; dict panels side by side, a path keeping its colour and one legend entry across panels; prices from another transform than the model's last, or one regime chain per path, raise; a `mean` Series sits on its own dates; the tail curve keeps at most 2,000 points; plotly loads on the first chart, and a reload of synthetica is quiet. |
 | Noise (`tests/test_base.py`) | `matrix` keeps each path's mean and scale and sets the correlation; a matrix that is not positive definite is repaired; the white noise cache and its setters; dates pass through, and an integer `length` gives that many dates at any `freq`. |
 

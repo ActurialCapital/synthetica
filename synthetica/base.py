@@ -12,9 +12,9 @@ from .stats import nearest_positive_definite
 
 # One random stream per ingredient (`_rng`), so one seed gives the same ingredient in
 # every model: Bates(seed=1) is Heston(seed=1)'s path with Merton(seed=1)'s jumps. OWN
-# is a model's own draws, REGIME_SEEDS the seeds of Regimes' models. Never renumber:
-# seeds would stop reproducing.
-NOISE, OWN, COPULA, CYCLE, JUMPS, BARS, CHAIN, REGIME_SEEDS = range(8)
+# is a model's own draws, REGIME_SEEDS the seeds of Regimes' models, BAR_JUMPS the bars
+# around a session jump. Never renumber: seeds would stop reproducing.
+NOISE, OWN, COPULA, CYCLE, JUMPS, BARS, CHAIN, REGIME_SEEDS, BAR_JUMPS = range(9)
 
 
 class BaseSynthetic(ABC):
@@ -426,10 +426,13 @@ def _bars(m, prices, matrix, copula, overnight, slices=8):
     variance-time, from the previous close to this one: the open is the bridge
     at the `overnight` share of the step, and the high and low are its exact
     maximum and minimum over the session, drawn on `slices`. The bridge uses
-    each model's own variance per step and places each jump at its own random
-    time, so the open does not predict the rest of the step. Its draws come
-    from the model's BARS stream, with the model's `matrix` or `copula`. The
-    closes are the model's, unchanged.
+    each model's own variance per step; each jump lands overnight with
+    probability `overnight`, and a step's session jumps land together at a
+    uniform time of the session, with the high and low taken on each side of
+    them. So the open does not predict the rest of the step. Its draws come
+    from the model's BARS stream, with the model's `matrix` or `copula`, and
+    those around a session jump from BAR_JUMPS. The closes are the model's,
+    unchanged.
     """
     if not 0 <= overnight < 1:
         raise ValueError("ohlc (the overnight share) must be in [0, 1).")
@@ -453,7 +456,13 @@ def _bars(m, prices, matrix, copula, overnight, slices=8):
     c1 = np.log(prices.to_numpy(dtype=float)).reshape(shape)
     c0 = np.vstack([np.full((1, m.num_paths), np.log(m.start_value)), c1[:-1]])
     end = c1 - jumps
-    after = 1 + rng.integers(0, slices, shape)  # the slice whose end the session's jumps land on
+    after = 1 + rng.integers(0, slices, shape)  # the slice the session's jumps land in
+    jumped = day != 0
+    if jumped.any():
+        # Where in that slice, uniform, so the jumps land at a uniform time of the
+        # session; on their own stream, so bars without a session jump keep their draws
+        extra = m._rng(BAR_JUMPS)
+        when, w, up, down = extra.random(shape), extra.standard_normal(shape), extra.random(shape), extra.random(shape)
     tau = (1 - overnight) / slices * var  # each slice's variance-time
     x, p = c0, 0.0
     for i in range(slices + 1):
@@ -467,8 +476,18 @@ def _bars(m, prices, matrix, copula, overnight, slices=8):
         else:
             # Exact high and low of a Brownian bridge over the slice, from its ends
             a, b = previous, point
-            high = np.maximum(high, (a + b + np.sqrt((b - a)**2 - 2 * tau * np.log(rng.random(shape)))) / 2)
-            low = np.minimum(low, (a + b - np.sqrt((b - a)**2 - 2 * tau * np.log(rng.random(shape)))) / 2)
+            u, v = rng.random(shape), rng.random(shape)
+            top, bottom = _extreme(a, b, tau, u, 1), _extreme(a, b, tau, v, -1)
+            here = jumped & (after == i)
+            if here.any():
+                # The jumps' slice is two bridges with the jumps between them: the
+                # path at the jumps' time given the slice's ends, then each side's
+                cut = a + when * (b - day - a) + np.sqrt(when * (1 - when) * tau) * w
+                top = np.where(here, np.maximum(_extreme(a, cut, when * tau, u, 1),
+                                                _extreme(cut + day, b, (1 - when) * tau, up, 1)), top)
+                bottom = np.where(here, np.minimum(_extreme(a, cut, when * tau, v, -1),
+                                                   _extreme(cut + day, b, (1 - when) * tau, down, -1)), bottom)
+            high, low = np.maximum(high, top), np.minimum(low, bottom)
         previous, p = point, t
     o, c = np.exp(opened), prices.to_numpy(dtype=float).reshape(shape)
     # The high and low hold the open and close; this makes it exact after rounding
@@ -478,3 +497,8 @@ def _bars(m, prices, matrix, copula, overnight, slices=8):
         Low=np.minimum(np.exp(low), np.minimum(o, c)),
     )
     return pd.concat({**{f: m.to_pandas(v) for f, v in bars.items()}, 'Close': prices}, axis=1)
+
+
+def _extreme(a, b, tau, u, sign):
+    """The high (sign 1) or low (-1) of a Brownian bridge from a to b over variance-time tau, from a uniform u."""
+    return (a + b + sign * np.sqrt((b - a)**2 - 2 * tau * np.log(u))) / 2

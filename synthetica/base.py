@@ -5,8 +5,16 @@ import numpy as np
 import pandas as pd
 from scipy.stats import norm
 from datetime import datetime
+from . import stats
 from .decorators import callback
 from .stats import nearest_positive_definite
+
+
+# One random stream per ingredient (`_rng`), so one seed gives the same ingredient in
+# every model: Bates(seed=1) is Heston(seed=1)'s path with Merton(seed=1)'s jumps. OWN
+# is a model's own draws, REGIME_SEEDS the seeds of Regimes' models. Never renumber:
+# seeds would stop reproducing.
+NOISE, OWN, COPULA, CYCLE, JUMPS, BARS, CHAIN, REGIME_SEEDS = range(8)
 
 
 class BaseSynthetic(ABC):
@@ -99,7 +107,7 @@ class BaseSynthetic(ABC):
         np.ndarray
             White noise (Wiener process) paths.
         """
-        return self._rng().normal(
+        return self._rng(NOISE).normal(
             loc=self.mean,
             scale=np.sqrt(self.delta) * self.sigma,
             size=(self.length, self.num_paths)
@@ -222,7 +230,7 @@ class BaseSynthetic(ABC):
         the paths share its dependence, tails included.
         """
         if copula is not None:
-            z = norm.ppf(self._copula_uniforms(copula, self.length, self._rng(2), matrix))
+            z = norm.ppf(self._copula_uniforms(copula, self.length, self._rng(COPULA), matrix))
             return self.mean + np.sqrt(self.delta) * self.sigma * z
         if matrix is None:
             return self.white_noise
@@ -244,7 +252,7 @@ class BaseSynthetic(ABC):
             Data representing correlated log returns.
         """
         # Construct uncorrelated paths to convert into correlated paths
-        rvs = self._rng(1).normal(
+        rvs = self._rng(OWN).normal(
             loc=0,
             scale=np.sqrt(self.delta) * self.sigma,
             size=(self.length, self.num_paths)
@@ -320,3 +328,153 @@ class BaseSynthetic(ABC):
             .rename_axis('Date', axis=0)
             .rename_axis('symbol', axis=1)
         )
+
+
+class PriceModel(BaseSynthetic):
+    """
+    A model of prices. Subclasses give each step's log return (`_steps`);
+    `transform` chains them from `start_value` into prices, and cointegrates
+    them or adds OHLC bars when asked. The level models (OU, CIR, AR, NARMA)
+    are not price models: their levels can be negative.
+    """
+
+    start_value = 100.0
+
+    @abstractmethod
+    def _steps(self, matrix, copula) -> np.ndarray:
+        """Each step's log return (T x N)."""
+
+    def _intraday(self) -> tuple:
+        """
+        Each step's diffusion variance, its jumps, their count and one jump's
+        variance in log (T x N), after `_steps`: what the OHLC bridge needs so
+        that the open does not predict the rest of the step.
+        """
+        shape = (self.length, self.num_paths)
+        return np.full(shape, self.sigma**2 * self.delta), np.zeros(shape), np.zeros(shape, dtype=int), np.zeros(shape)
+
+    def _bar_normals(self, slices, rng, matrix, copula) -> np.ndarray:
+        """`slices` normal draws per step and path (T x slices x N), as dependent across paths as the model's shocks."""
+        if copula is not None:
+            z = norm.ppf(self._copula_uniforms(copula, self.length * slices, rng, matrix))
+        else:
+            z = rng.standard_normal((self.length * slices, self.num_paths))
+            if matrix is not None:
+                z = self.cholesky_transform(z, matrix)
+        return z.reshape(self.length, slices, self.num_paths)
+
+    def transform(self, matrix: pd.DataFrame | np.ndarray = None, copula=None, *, cointegrate=None, weights=None,
+                  level=None, fixed=(), ohlc=None) -> pd.Series | pd.DataFrame:
+        """
+        Generate prices.
+
+        Parameters
+        ----------
+        matrix : pd.DataFrame or np.array, optional
+            The matrix applied in Cholesky decomposition (optional).
+        copula : object, optional
+            A copula with one dimension per path: any object whose
+            `sample(n, seeds)` returns an (n, num_paths) array strictly inside
+            (0, 1), such as a pyvinecopulib Bicop or Vinecop. Its draws drive
+            the innovations, so the paths share its dependence, tails included.
+            Not with `matrix`.
+        cointegrate : float or np.ndarray, optional, keyword only
+            Make the paths cointegrated: each spread (`weights`) reverts to
+            its `level` with this half-life, in steps: one value, one per
+            spread, one per row (a break: 20, then np.inf), or one per row and
+            spread. np.inf gives the same paths with no pull, the matched null.
+            `spreads` then holds the spreads behind each row (else None).
+        weights : array-like, optional, keyword only
+            One row per spread, one column per path: the weights on the log
+            prices ([1, -0.7] is a pair with a hedge ratio of 0.7). Default:
+            every path against the first, so all of them share one trend.
+        level : float or np.ndarray, optional, keyword only
+            The level each spread reverts to: one value, one per spread, one
+            per row (a moving level, such as a random walk), or one per row and
+            spread. Default: each spread's value just before its first finite
+            half-life.
+        fixed : list of int, optional, keyword only
+            Paths that never move, such as a market index or an ETF.
+        ohlc : float, optional, keyword only
+            Return open, high, low and close bars around the closes: the share
+            of each step's variance before the open, in [0, 1). A DataFrame
+            with columns Open, High, Low and Close, each with one column per
+            path (the four alone for one path); the closes are unchanged.
+
+        Returns
+        -------
+        pd.Series | pd.DataFrame
+            Prices, the first one step after `start_value`.
+        """
+        for name, value in (("cointegrate", cointegrate), ("level", level), ("ohlc", ohlc)):
+            if isinstance(value, (bool, np.bool_)):
+                raise TypeError(f"{name} takes a number, not {value!r}.")
+        if cointegrate is None and (weights is not None or level is not None or len(fixed)):
+            raise TypeError("weights, level and fixed need cointegrate (a half-life).")
+        prices = self.to_pandas(self.to_prices(self._steps(matrix, copula), self.start_value))
+        self.spreads = None  # no spreads left over from an earlier call
+        if cointegrate is not None:
+            prices, self.spreads = stats.cointegrate(prices, cointegrate, weights, level, fixed)
+        self._prices = prices  # the closes this call's states belong to (for charts with model=)
+        return prices if ohlc is None else _bars(self, prices, matrix, copula, ohlc)
+
+
+def _bars(m, prices, matrix, copula, overnight, slices=8):
+    """
+    Open, high, low and close bars around a price model's closes (its `ohlc`
+    argument). Each step's log move is a Brownian bridge, in the step's own
+    variance-time, from the previous close to this one: the open is the bridge
+    at the `overnight` share of the step, and the high and low are its exact
+    maximum and minimum over the session, drawn on `slices`. The bridge uses
+    each model's own variance per step and places each jump at its own random
+    time, so the open does not predict the rest of the step. Its draws come
+    from the model's BARS stream, with the model's `matrix` or `copula`. The
+    closes are the model's, unchanged.
+    """
+    if not 0 <= overnight < 1:
+        raise ValueError("ohlc (the overnight share) must be in [0, 1).")
+    var, jumps, count, jump_var = m._intraday()
+    shape = (m.length, m.num_paths)
+    rng = m._rng(BARS)
+    z = m._bar_normals(slices, rng, matrix, copula)
+
+    # Each of a step's n jumps lands overnight with probability `overnight`, so
+    # the overnight and session jumps are independent, as Poisson arrivals are;
+    # given the step's total, the k that land overnight sum to a normal with
+    # mean total k / n and variance var k (n - k) / n
+    k = rng.binomial(count, overnight)
+    n = np.maximum(count, 1)
+    night = jumps * k / n + np.sqrt(jump_var * k * (count - k) / n) * rng.standard_normal(shape)
+    day = jumps - night
+
+    # Walk a Brownian bridge in each step's variance-time, from the previous
+    # close to this close less its jumps: the open, then the end of each
+    # session slice, keeping only the running high and low
+    c1 = np.log(prices.to_numpy(dtype=float)).reshape(shape)
+    c0 = np.vstack([np.full((1, m.num_paths), np.log(m.start_value)), c1[:-1]])
+    end = c1 - jumps
+    after = 1 + rng.integers(0, slices, shape)  # the slice whose end the session's jumps land on
+    tau = (1 - overnight) / slices * var  # each slice's variance-time
+    x, p = c0, 0.0
+    for i in range(slices + 1):
+        t = overnight + (1 - overnight) * i / slices
+        x = end if i == slices else (
+            x + (t - p) / (1 - p) * (end - x) + np.sqrt((t - p) * (1 - t) / (1 - p) * var) * z[:, i]
+        )
+        point = x + night + day * (i >= after)  # the overnight jumps before the open
+        if i == 0:
+            opened = high = low = point
+        else:
+            # Exact high and low of a Brownian bridge over the slice, from its ends
+            a, b = previous, point
+            high = np.maximum(high, (a + b + np.sqrt((b - a)**2 - 2 * tau * np.log(rng.random(shape)))) / 2)
+            low = np.minimum(low, (a + b - np.sqrt((b - a)**2 - 2 * tau * np.log(rng.random(shape)))) / 2)
+        previous, p = point, t
+    o, c = np.exp(opened), prices.to_numpy(dtype=float).reshape(shape)
+    # The high and low hold the open and close; this makes it exact after rounding
+    bars = dict(
+        Open=o,
+        High=np.maximum(np.exp(high), np.maximum(o, c)),
+        Low=np.minimum(np.exp(low), np.minimum(o, c)),
+    )
+    return pd.concat({**{f: m.to_pandas(v) for f, v in bars.items()}, 'Close': prices}, axis=1)

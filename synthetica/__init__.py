@@ -7,6 +7,7 @@ from .stats import nearest_positive_definite, cointegrate
 from .decorators import callback
 from .base import BaseSynthetic
 from .models import *
+from .regimes import Regimes
 
 import warnings as _warnings
 

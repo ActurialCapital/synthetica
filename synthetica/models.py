@@ -1,74 +1,12 @@
-import copy
-import re
-import textwrap
-
 import numpy as np
 import pandas as pd
 from scipy.special import ndtr
 from scipy.stats import levy_stable, norm
 
-from . import stats
-from .base import BaseSynthetic
+from .base import CYCLE, JUMPS, OWN, BaseSynthetic, PriceModel
 
 
-_PRICE_ARGS = """\
-cointegrate : float or np.ndarray, optional, keyword only
-    Make the paths cointegrated: each spread (`weights`) reverts to
-    its `level` with this half-life, in steps: one value, one per
-    spread, one per row (a break: 20, then np.inf), or one per row and
-    spread. np.inf gives the same paths with no pull, the matched null.
-    `spreads` then holds the spreads behind each row (else None).
-weights : array-like, optional, keyword only
-    One row per spread, one column per path: the weights on the log
-    prices ([1, -0.7] is a pair with a hedge ratio of 0.7). Default:
-    every path against the first, so all of them share one trend.
-level : float or np.ndarray, optional, keyword only
-    The level each spread reverts to: one value, one per spread, one
-    per row (a moving level, such as a random walk), or one per row and
-    spread. Default: each spread's value just before its first finite
-    half-life.
-fixed : list of int, optional, keyword only
-    Paths that never move, such as a market index or an ETF.
-ohlc : float, optional, keyword only
-    Return open, high, low and close bars around the closes: the share
-    of each step's variance before the open, in [0, 1). A DataFrame
-    with columns Open, High, Low and Close, each with one column per
-    path (the four alone for one path); the closes are unchanged.
-
-"""
-
-
-def _price_transform(transform):
-    """
-    Give a price model's `transform` the keyword arguments `cointegrate` (with
-    `weights`, `level` and `fixed`) and `ohlc`. The level models (OU, CIR, AR,
-    NARMA) do not take them: their levels can be negative.
-    """
-    def wrapper(self, matrix=None, copula=None, *, cointegrate=None, weights=None, level=None, fixed=(),
-                ohlc=None):
-        for name, value in (("cointegrate", cointegrate), ("level", level), ("ohlc", ohlc)):
-            if isinstance(value, (bool, np.bool_)):
-                raise TypeError(f"{name} takes a number, not {value!r}.")
-        if cointegrate is None and (weights is not None or level is not None or len(fixed)):
-            raise TypeError("weights, level and fixed need cointegrate (a half-life).")
-        prices = transform(self, matrix, copula)
-        self.spreads = None  # no spreads left over from an earlier call
-        if cointegrate is not None:
-            prices, self.spreads = stats.cointegrate(prices, cointegrate, weights, level, fixed)
-        self._prices = prices  # the closes this call's states belong to (for charts with model=)
-        return prices if ohlc is None else _bars(self, prices, matrix, copula, ohlc)
-
-    # Not functools.wraps: its __wrapped__ would show the old signature
-    wrapper.__name__, wrapper.__qualname__ = transform.__name__, transform.__qualname__
-    # Before Returns, indented like the docstring (Python 3.13+ strips docstrings' indentation)
-    doc = transform.__doc__
-    returns = re.search(r"^([ \t]*)Returns\n", doc, re.M)
-    head, tail = doc[:returns.start()].rstrip(), doc[returns.start():]
-    wrapper.__doc__ = head + "\n" + textwrap.indent(_PRICE_ARGS, returns.group(1)) + tail
-    return wrapper
-
-
-class GeometricBrownianMotion(BaseSynthetic):
+class GeometricBrownianMotion(PriceModel):
     """
     A class for generating synthetic data using the Geometric Brownian Motion 
     (GBM) model.
@@ -135,40 +73,17 @@ class GeometricBrownianMotion(BaseSynthetic):
         )
         self.mu = mu
 
-    @_price_transform
-    def transform(self, matrix: pd.DataFrame | np.ndarray = None, copula=None) -> pd.Series | pd.DataFrame:
-        """
-        Generate synthetic Geometric Brownian Motion (GBM) data.
-
-        Parameters
-        ----------
-        matrix : pd.DataFrame or np.array, optional
-            The matrix applied in Cholesky decomposition (optional).
-        copula : object, optional
-            A copula with one dimension per path: any object whose 
-            `sample(n, seeds)` returns an (n, num_paths) array strictly inside 
-            (0, 1), such as a pyvinecopulib Bicop or Vinecop. Its draws drive 
-            the innovations, so the paths share its dependence, tails included. 
-            Not with `matrix`.
-
-        Returns
-        -------
-        pd.Series | pd.DataFrame
-            Data containing synthetic GBM data.
-        """
+    def _steps(self, matrix, copula) -> np.ndarray:
         sigma_pow_mu_delta = (
             self.mu - 0.5 * np.power(self.sigma, 2.0)
         ) * self.delta
 
         noise = self._noise(matrix, copula)
 
-        paths = np.array(noise) + sigma_pow_mu_delta
-        prices = self.to_prices(paths)
-
-        return self.to_pandas(prices)
+        return np.array(noise) + sigma_pow_mu_delta
 
 
-class Heston(BaseSynthetic):
+class Heston(PriceModel):
     """
     A class for generating synthetic data using the Heston model.
 
@@ -272,28 +187,8 @@ class Heston(BaseSynthetic):
         self.theta = theta
         self.nu = nu
 
-    @_price_transform
-    def transform(self, matrix: pd.DataFrame | np.ndarray = None, copula=None) -> pd.Series | pd.DataFrame:
-        """
-        Generate synthetic Heston model data.
-
-        Parameters
-        ----------
-        matrix : pd.DataFrame or np.array, optional
-            The matrix applied in Cholesky decomposition (optional).
-        copula : object, optional
-            A copula with one dimension per path: any object whose 
-            `sample(n, seeds)` returns an (n, num_paths) array strictly inside 
-            (0, 1), such as a pyvinecopulib Bicop or Vinecop. Its draws drive 
-            the innovations, so the paths share its dependence, tails included. 
-            Not with `matrix`.
-
-        Returns
-        -------
-        pd.Series | pd.DataFrame
-            Data containing synthetic Heston model data.
-        """
-        rng = self._rng(1)
+    def _steps(self, matrix, copula) -> np.ndarray:
+        rng = self._rng(OWN)
         bm_volatility = rng.multivariate_normal(
             mean=np.array([0, 0]),
             cov=np.array([[1, self.rho], [self.rho, 1]]),
@@ -311,12 +206,7 @@ class Heston(BaseSynthetic):
                 axis=-1
             )
 
-        # arrays for storing prices and variances
-        prices = np.full(
-            shape=((self.length+1, self.num_paths)),
-            fill_value=self.start_value,
-            dtype=np.float64
-        )
+        # array for storing variances
         volatility = np.full(
             shape=((self.length+1, self.num_paths)),
             fill_value=self.vol0,
@@ -327,15 +217,6 @@ class Heston(BaseSynthetic):
             # Full truncation (Lord et al., 2010): the variance may go below
             # zero; only its positive part enters the drift and diffusion
             variance = np.maximum(volatility[length-1], 0)
-            prices[length] = (
-                prices[length-1]
-                * np.exp(
-                    (self.rf - 0.5 * variance)
-                    * self.delta
-                    + np.sqrt(variance * self.delta)
-                    * bm_volatility[length-1, :, 0]
-                )
-            )
             volatility[length] = (
                 volatility[length-1] + self.kappa *
                 (self.theta - variance) *
@@ -345,12 +226,110 @@ class Heston(BaseSynthetic):
             )
 
         # The variance behind each step's return, kept to get the shocks back
-        self.variance = self.to_pandas(np.maximum(volatility[:-1], 0))
+        variance = np.maximum(volatility[:-1], 0)
+        self.variance = self.to_pandas(variance)
 
-        return self.to_pandas(prices[1:,])
+        return (self.rf - 0.5 * variance) * self.delta + np.sqrt(variance * self.delta) * bm_volatility[:, :, 0]
+
+    def _intraday(self) -> tuple:
+        _, *rest = super()._intraday()
+        return (self.variance.to_numpy().reshape(self.length, self.num_paths) * self.delta, *rest)
 
 
-class Merton(BaseSynthetic):
+# ---------------------------------------------------------------------------
+# Ingredients: each adds its log steps to those of the price model it sits
+# on, so Merton is GBM with jumps and Bates is Heston with the same jumps
+# ---------------------------------------------------------------------------
+
+
+class _Jumps:
+    """Merton's jumps on a price model: `lmbda`, `jump_mu` and `var`, as in Merton."""
+
+    def __init__(self, *args, lmbda: float = 1.0, jump_mu: float = -0.05, var: float = 0.01, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.lmbda = lmbda
+        self.jump_mu = jump_mu
+        self.var = var
+
+    def _steps(self, matrix, copula) -> np.ndarray:
+        """
+        The model's log steps plus Merton's jumps: a Poisson number per step,
+        each normal in log (n of them sum to a normal with mean n * jump_mu and
+        variance n * var), less the compensator lmbda * (exp(jump_mu + var / 2)
+        - 1) * delta, so that the jumps leave the mean price unchanged. Sets
+        `jumps`, each step's jumps in log, and their count (for OHLC bars).
+        """
+        rng = self._rng(JUMPS)
+        count = rng.poisson(self.lmbda * self.delta, size=(self.length, self.num_paths))
+        jump = count * self.jump_mu + np.sqrt(count * self.var) * rng.standard_normal(count.shape)
+        self.jumps, self._jump_count = self.to_pandas(jump), count
+        compensator = self.lmbda * (np.exp(self.jump_mu + 0.5 * self.var) - 1) * self.delta
+        return super()._steps(matrix, copula) + (jump - compensator)
+
+    def _intraday(self) -> tuple:
+        var = super()._intraday()[0]
+        shape = (self.length, self.num_paths)
+        return var, self.jumps.to_numpy().reshape(shape), self._jump_count, np.full(shape, self.var)
+
+
+class _Season:
+    """A fixed season on a price model: `amplitude`, `omega` and `peak`, as in Seasonal."""
+
+    def __init__(self, *args, amplitude: float = 0.1, omega: float = 1.0, peak: float = 0.0, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.amplitude = amplitude
+        self.omega = omega
+        self.peak = peak
+
+    def _steps(self, matrix, copula) -> np.ndarray:
+        """The model's log steps plus the season's, the same on every path (t from 0, in units of delta)."""
+        t = self.delta * np.arange(self.length + 1).reshape(-1, 1)
+        season = np.diff(self.amplitude * np.cos(2 * np.pi * self.omega * (t - self.peak)), axis=0)
+        return super()._steps(matrix, copula) + season
+
+
+class _Cycle:
+    """A random cycle on a price model: `amplitude`, `period` and `halflife`, as in Cyclical."""
+
+    def __init__(self, *args, amplitude: float = 0.15, period: float = 4.0, halflife: float = 3.0, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.amplitude = amplitude
+        self.period = period
+        self.halflife = halflife
+
+    def _steps(self, matrix, copula) -> np.ndarray:
+        """
+        The model's log steps plus Harvey's (1989) cycle's, its lift on the
+        mean taken out, so that the cycle leaves the mean price unchanged. Sets
+        `cycle`, the cycle behind each row.
+        """
+        rng = self._rng(CYCLE)
+        lam = 2 * np.pi * self.delta / self.period
+        rho = 0.5 ** (self.delta / self.halflife)
+        shock = self.amplitude * np.sqrt(1 - rho**2)
+        cycle = np.empty((self.length + 1, self.num_paths))
+        # The stationary law: each path starts with its own phase and size
+        cycle[0], other = rng.normal(0, self.amplitude, (2, self.num_paths))
+        z = rng.standard_normal((self.length, 2, self.num_paths))
+        for k in range(1, self.length + 1):
+            cycle[k], other = (
+                rho * (np.cos(lam) * cycle[k-1] + np.sin(lam) * other) + shock * z[k-1, 0],
+                rho * (-np.sin(lam) * cycle[k-1] + np.cos(lam) * other) + shock * z[k-1, 1],
+            )
+        self.cycle = self.to_pandas(cycle[1:])
+
+        # E[exp(c_t - c_0)] = exp(amplitude^2 (1 - rho^k cos(lambda k))): take it out
+        k = np.arange(self.length + 1).reshape(-1, 1)
+        lift = self.amplitude**2 * (1 - rho**k * np.cos(lam * k))
+        return super()._steps(matrix, copula) + np.diff(cycle - lift, axis=0)
+
+    def _intraday(self) -> tuple:
+        var, *rest = super()._intraday()
+        # The cycle's own shock, of variance amplitude^2 (1 - rho^2) per step
+        return (var + self.amplitude**2 * (1 - 0.5 ** (2 * self.delta / self.halflife)), *rest)
+
+
+class Merton(_Jumps, GeometricBrownianMotion):
     """
     A class for generating synthetic data using the Merton model.
 
@@ -429,43 +408,16 @@ class Merton(BaseSynthetic):
             mean=mean,
             delta=delta,
             sigma=sigma,
+            mu=mu,
             freq=freq,
-            seed=seed
+            seed=seed,
+            lmbda=lmbda,
+            jump_mu=jump_mu,
+            var=var
         )
-        self.lmbda = lmbda
-        self.var = var
-        self.mu = mu
-        self.jump_mu = jump_mu
-
-    @_price_transform
-    def transform(self, matrix: pd.DataFrame | np.ndarray = None, copula=None) -> pd.Series | pd.DataFrame:
-        """
-        Generate synthetic Merton model data.
-
-        Parameters
-        ----------
-        matrix : pd.DataFrame or np.array, optional
-            The matrix applied in Cholesky decomposition (optional).
-        copula : object, optional
-            A copula with one dimension per path: any object whose 
-            `sample(n, seeds)` returns an (n, num_paths) array strictly inside 
-            (0, 1), such as a pyvinecopulib Bicop or Vinecop. Its draws drive 
-            the innovations, so the paths share its dependence, tails included. 
-            Not with `matrix`.
-
-        Returns
-        -------
-        pd.Series | pd.DataFrame
-            Data containing synthetic Merton model data.
-        """
-        # The jumps are compensated, so that E[S_t] = S_0 exp(mu t)
-        drift = (self.mu - 0.5 * self.sigma**2) * self.delta
-        prices = self.to_prices(self._noise(matrix, copula) + drift + _jumps(self))
-
-        return self.to_pandas(prices)
 
 
-class LevyStable(BaseSynthetic):
+class LevyStable(PriceModel):
     """
     A class for generating synthetic data using the Levy Stable Process model.
 
@@ -550,28 +502,8 @@ class LevyStable(BaseSynthetic):
         self.alpha = alpha
         self.beta = beta
 
-    @_price_transform
-    def transform(self, matrix: pd.DataFrame | np.ndarray = None, copula=None) -> pd.Series | pd.DataFrame:
-        """
-        Generate synthetic data using the Levy Stable Process model.
-
-        Parameters
-        ----------
-        matrix : pd.DataFrame or np.array, optional
-            The matrix applied in Cholesky decomposition (optional).
-        copula : object, optional
-            A copula with one dimension per path: any object whose 
-            `sample(n, seeds)` returns an (n, num_paths) array strictly inside 
-            (0, 1), such as a pyvinecopulib Bicop or Vinecop. Its draws drive 
-            the innovations, so the paths share its dependence, tails included. 
-            Not with `matrix`.
-
-        Returns
-        -------
-        pd.Series | pd.DataFrame
-            Data containing synthetic data following the Levy Stable Process model.
-        """
-        rng = self._rng(1)
+    def _steps(self, matrix, copula) -> np.ndarray:
+        rng = self._rng(OWN)
         # A stable process scales with time as delta^(1/alpha), not sqrt(delta)
         paths = levy_stable.rvs(
             self.alpha,
@@ -596,9 +528,10 @@ class LevyStable(BaseSynthetic):
                 np.sort(paths, axis=0), z.argsort(axis=0).argsort(axis=0), axis=0
             )
 
-        prices = self.to_prices(paths)
+        return paths
 
-        return self.to_pandas(prices)
+    def _intraday(self) -> tuple:
+        raise ValueError("ohlc needs each step's variance; LevyStable's stable steps have none.")
 
 
 class CIR(BaseSynthetic):
@@ -1065,7 +998,7 @@ class NARMA(BaseSynthetic):
         pd.Series | pd.DataFrame
             Data containing non-linear Autoregressive Moving Average (NARMA) data.
         """
-        rng = self._rng(1)
+        rng = self._rng(OWN)
 
         def inputs(num_paths):
             # u ~ U(0, 0.5), dependent across paths through `copula`, or a
@@ -1100,7 +1033,7 @@ class NARMA(BaseSynthetic):
         )
 
 
-class Seasonal(BaseSynthetic):
+class Seasonal(_Season, GeometricBrownianMotion):
     """
     A class for generating prices that follow a geometric Brownian motion
     around a fixed seasonal cycle.
@@ -1172,42 +1105,16 @@ class Seasonal(BaseSynthetic):
             mean=mean,
             delta=delta,
             sigma=sigma,
+            mu=mu,
             freq=freq,
-            seed=seed
+            seed=seed,
+            amplitude=amplitude,
+            omega=omega,
+            peak=peak
         )
-        self.mu = mu
-        self.amplitude = amplitude
-        self.omega = omega
-        self.peak = peak
-
-    @_price_transform
-    def transform(self, matrix: pd.DataFrame | np.ndarray = None, copula=None) -> pd.Series | pd.DataFrame:
-        """
-        Generate seasonal GBM prices.
-
-        Parameters
-        ----------
-        matrix : pd.DataFrame or np.array, optional
-            The matrix applied in Cholesky decomposition (optional).
-        copula : object, optional
-            A copula with one dimension per path: any object whose 
-            `sample(n, seeds)` returns an (n, num_paths) array strictly inside 
-            (0, 1), such as a pyvinecopulib Bicop or Vinecop. Its draws drive 
-            the innovations, so the paths share its dependence, tails included. 
-            Not with `matrix`.
-
-        Returns
-        -------
-        pd.Series | pd.DataFrame
-            Prices starting one step after 100.
-        """
-        drift = (self.mu - 0.5 * self.sigma**2) * self.delta
-        log_returns = self._noise(matrix, copula) + drift + _season(self)
-
-        return self.to_pandas(self.to_prices(log_returns))
 
 
-class Cyclical(BaseSynthetic):
+class Cyclical(_Cycle, GeometricBrownianMotion):
     """
     A class for generating prices that follow a geometric Brownian motion
     around a random cycle of variable length (for example, a business cycle).
@@ -1286,191 +1193,13 @@ class Cyclical(BaseSynthetic):
             mean=mean,
             delta=delta,
             sigma=sigma,
+            mu=mu,
             freq=freq,
-            seed=seed
+            seed=seed,
+            amplitude=amplitude,
+            period=period,
+            halflife=halflife
         )
-        self.mu = mu
-        self.amplitude = amplitude
-        self.period = period
-        self.halflife = halflife
-
-    @_price_transform
-    def transform(self, matrix: pd.DataFrame | np.ndarray = None, copula=None) -> pd.Series | pd.DataFrame:
-        """
-        Generate cyclical GBM prices.
-
-        Parameters
-        ----------
-        matrix : pd.DataFrame or np.array, optional
-            The matrix applied in Cholesky decomposition (optional).
-        copula : object, optional
-            A copula with one dimension per path: any object whose 
-            `sample(n, seeds)` returns an (n, num_paths) array strictly inside 
-            (0, 1), such as a pyvinecopulib Bicop or Vinecop. Its draws drive 
-            the innovations, so the paths share its dependence, tails included. 
-            Not with `matrix`.
-
-        Returns
-        -------
-        pd.Series | pd.DataFrame
-            Prices starting one step after 100.
-        """
-        drift = (self.mu - 0.5 * self.sigma**2) * self.delta
-        log_returns = self._noise(matrix, copula) + drift + _cycle(self)
-
-        return self.to_pandas(self.to_prices(log_returns))
-
-
-# ---------------------------------------------------------------------------
-# Ingredients and combined models
-#
-# A seed has one random stream per ingredient (BaseSynthetic._rng): 0 the white
-# noise, 1 a model's own draws (Heston's shocks, the stable draws, NARMA's
-# inputs), 2 a copula's draws, 3 the cycle, 4 the jumps, 5 the OHLC bars, 6 a
-# regime chain, 7 the seeds of Regimes' models. Every model draws an
-# ingredient from its own stream, so one seed gives the same ingredient in every
-# model, and no ingredient reuses another's numbers: Bates(seed=1) is
-# Heston(seed=1)'s path with Merton(seed=1)'s jumps.
-# ---------------------------------------------------------------------------
-
-
-def _jumps(m) -> np.ndarray:
-    """
-    Merton's jumps as log steps: a Poisson number per step, each normal in log
-    (n of them sum to a normal with mean n * jump_mu and variance n * var),
-    less the compensator lmbda * (exp(jump_mu + var / 2) - 1) * delta, so that
-    E[exp(step)] = 1 and the jumps leave the mean price unchanged. Sets
-    `m.jumps`, each step's jumps in log, and their count (for OHLC bars).
-    """
-    rng = m._rng(4)
-    count = rng.poisson(m.lmbda * m.delta, size=(m.length, m.num_paths))
-    jump = count * m.jump_mu + np.sqrt(count * m.var) * rng.standard_normal(count.shape)
-    m.jumps, m._jump_count = m.to_pandas(jump), count
-    return jump - m.lmbda * (np.exp(m.jump_mu + 0.5 * m.var) - 1) * m.delta
-
-
-def _season(m) -> np.ndarray:
-    """The season's log steps, the same on every path (t from 0, in units of delta)."""
-    t = m.delta * np.arange(m.length + 1).reshape(-1, 1)
-    return np.diff(m.amplitude * np.cos(2 * np.pi * m.omega * (t - m.peak)), axis=0)
-
-
-def _cycle(m) -> np.ndarray:
-    """
-    Harvey's (1989) cycle as log steps, its lift on the mean taken out, so
-    that E[exp(sum of steps)] = 1. Sets `m.cycle`, the cycle behind each row.
-    """
-    rng = m._rng(3)
-    lam = 2 * np.pi * m.delta / m.period
-    rho = 0.5 ** (m.delta / m.halflife)
-    shock = m.amplitude * np.sqrt(1 - rho**2)
-    cycle = np.empty((m.length + 1, m.num_paths))
-    # The stationary law: each path starts with its own phase and size
-    cycle[0], other = rng.normal(0, m.amplitude, (2, m.num_paths))
-    z = rng.standard_normal((m.length, 2, m.num_paths))
-    for k in range(1, m.length + 1):
-        cycle[k], other = (
-            rho * (np.cos(lam) * cycle[k-1] + np.sin(lam) * other) + shock * z[k-1, 0],
-            rho * (-np.sin(lam) * cycle[k-1] + np.cos(lam) * other) + shock * z[k-1, 1],
-        )
-    m.cycle = m.to_pandas(cycle[1:])
-
-    # E[exp(c_t - c_0)] = exp(amplitude^2 (1 - rho^k cos(lambda k))): take it out
-    k = np.arange(m.length + 1).reshape(-1, 1)
-    lift = m.amplitude**2 * (1 - rho**k * np.cos(lam * k))
-    return np.diff(cycle - lift, axis=0)
-
-
-def _on_top(m, prices, steps) -> pd.Series | pd.DataFrame:
-    """A price model's output times exp(the summed log steps of an ingredient)."""
-    return m.to_pandas(prices.to_numpy().reshape(m.length, m.num_paths) * np.exp(np.cumsum(steps, axis=0)))
-
-
-class _Jumps:
-    """Merton's jumps on a price model: `lmbda`, `jump_mu` and `var`, as in Merton."""
-
-    def __init__(self, *args, lmbda: float = 1.0, jump_mu: float = -0.05, var: float = 0.01, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.lmbda = lmbda
-        self.jump_mu = jump_mu
-        self.var = var
-
-    @_price_transform
-    def transform(self, matrix=None, copula=None):
-        """
-        The engine's prices with Merton's jumps on top.
-
-        Parameters
-        ----------
-        matrix : pd.DataFrame or np.array, optional
-            As in the engine's `transform`.
-        copula : object, optional
-            As in the engine's `transform`.
-
-        Returns
-        -------
-        pd.Series | pd.DataFrame
-            The prices.
-        """
-        return _on_top(self, super().transform(matrix, copula), _jumps(self))
-
-
-class _Season:
-    """A fixed season on a price model: `amplitude`, `omega` and `peak`, as in Seasonal."""
-
-    def __init__(self, *args, amplitude: float = 0.1, omega: float = 1.0, peak: float = 0.0, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.amplitude = amplitude
-        self.omega = omega
-        self.peak = peak
-
-    @_price_transform
-    def transform(self, matrix=None, copula=None):
-        """
-        The engine's prices with Seasonal's season on top.
-
-        Parameters
-        ----------
-        matrix : pd.DataFrame or np.array, optional
-            As in the engine's `transform`.
-        copula : object, optional
-            As in the engine's `transform`.
-
-        Returns
-        -------
-        pd.Series | pd.DataFrame
-            The prices.
-        """
-        return _on_top(self, super().transform(matrix, copula), _season(self))
-
-
-class _Cycle:
-    """A random cycle on a price model: `amplitude`, `period` and `halflife`, as in Cyclical."""
-
-    def __init__(self, *args, amplitude: float = 0.15, period: float = 4.0, halflife: float = 3.0, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.amplitude = amplitude
-        self.period = period
-        self.halflife = halflife
-
-    @_price_transform
-    def transform(self, matrix=None, copula=None):
-        """
-        The engine's prices with Cyclical's cycle on top.
-
-        Parameters
-        ----------
-        matrix : pd.DataFrame or np.array, optional
-            As in the engine's `transform`.
-        copula : object, optional
-            As in the engine's `transform`.
-
-        Returns
-        -------
-        pd.Series | pd.DataFrame
-            The prices.
-        """
-        return _on_top(self, super().transform(matrix, copula), _cycle(self))
 
 
 class Bates(_Jumps, Heston):
@@ -1526,341 +1255,3 @@ class CyclicalMerton(_Cycle, Merton):
     `halflife` as keywords. E[S_t] = 100 exp(mu t); `cycle` holds the cycle
     behind each row.
     """
-
-
-class Regimes(BaseSynthetic):
-    """
-    Prices that switch between price models over time (Hamilton, 1989).
-
-    Note
-    ----
-    Each regime's model runs over the whole horizon in the background, on the
-    same dates and paths; each step keeps the log return of the regime active
-    at that step, chained from 100. So the price never gaps at a switch, and
-    Heston's variance and a cycle keep running while their regime is off
-    (Haas et al., 2004). `matrix` and `copula` can switch too: on a step in
-    regime k, the paths' shocks, and the OHLC bridge's, follow k's
-    (Rodriguez, 2007; Okimoto, 2008).
-
-    The regimes follow a chain: a spell in a regime lasts a geometric number
-    of steps with mean `durations[name]` (a Markov chain), or a draw from a
-    law (semi-Markov), then moves on as `switch` says. Or `schedule` fixes the
-    regime of each step. After `transform`, `regime` holds the regime of each
-    step (the truth, which a strategy must never see) and `models` the models
-    that ran, with their `variance`, `jumps` or `cycle`.
-
-    Attributes
-    ----------
-    models : dict
-        {name: price model}: GeometricBrownianMotion, Heston, Merton,
-        LevyStable, Seasonal, Cyclical or a combined model, all with the same
-        `delta`. Their length, num_paths, freq and seed are not used.
-    durations : dict, optional
-        {name: expected spell, in steps, at least 1}: a Markov chain, which
-        stays with probability 1 - 1/d. Or {name: law}, whose
-        `rvs(random_state=)` gives whole steps, at least 1 (a semi-Markov
-        chain, such as regular spells).
-    switch : array-like, optional
-        K x K, in the order of `models` (a DataFrame by its labels): where a
-        spell goes when it ends (zero diagonal, rows summing to 1). Default:
-        any other regime, equally likely.
-    schedule : array-like, optional
-        The regime name of each step, instead of a chain (another Regimes'
-        `regime` works as is). Not with `durations`.
-    start : str, optional
-        The first regime. Default: drawn from the long-run shares, so a Markov
-        chain starts in its stationary law (a semi-Markov one nearly: its
-        first spell is not length-biased).
-    shared : bool, optional
-        One chain for every path (a market-wide regime), or one per path
-        (independent scenarios; then no `matrix` or `copula`). Default True.
-    length, num_paths, freq, seed : optional
-        As in the other models. Each regime's model gets its own seed from
-        `seed`.
-
-    Example
-    -------
-    >>> market = Regimes(
-    ...     {'calm': GeometricBrownianMotion(sigma=0.10), 'crash': Merton(sigma=0.30, lmbda=25)},
-    ...     durations={'calm': 250, 'crash': 10}, length=2520, num_paths=2, seed=1,
-    ... )
-    >>> prices = market.transform(copula={'calm': gaussian, 'crash': clayton})
-    >>> market.regime.value_counts()
-    """
-
-    def __init__(
-        self,
-        models: dict,
-        durations: dict = None,
-        switch=None,
-        schedule=None,
-        start: str = None,
-        shared: bool = True,
-        length: int | pd.DatetimeIndex = 252,
-        num_paths: int = 1,
-        freq: str = 'D',
-        seed: int = None
-    ):
-        prices = (GeometricBrownianMotion, Heston, Merton, LevyStable, Seasonal, Cyclical)
-        if not models or not all(isinstance(m, prices) for m in models.values()):
-            raise ValueError("Regimes takes {name: price model}, at least one.")
-        deltas = {m.delta for m in models.values()}
-        if len(deltas) > 1:
-            raise ValueError(f"Every regime's model needs the same delta, not {sorted(deltas)}.")
-        if (durations is None) == (schedule is None):
-            raise ValueError("Pass durations (a chain) or a schedule, one of the two.")
-        super().__init__(length=length, num_paths=num_paths, delta=deltas.pop(), freq=freq, seed=seed)
-        K = len(models)
-        if durations is not None:
-            if set(durations) != set(models):
-                raise ValueError("durations needs one entry per regime.")
-            if any(not 1 <= (d.mean() if hasattr(d, 'rvs') else d) < np.inf for d in durations.values()):
-                raise ValueError(
-                    "A duration, or a law's mean, is a finite number of steps, at least 1 (a schedule fixes the regimes)."
-                )
-        if switch is None:
-            switch = np.ones((1, 1)) if K == 1 else (1 - np.eye(K)) / (K - 1)
-        if isinstance(switch, pd.DataFrame):
-            switch = switch.reindex(index=list(models), columns=list(models))  # by name; a missing one fails below
-        switch = np.asarray(switch, dtype=float)
-        if (switch.shape != (K, K) or (switch < 0).any() or not np.allclose(switch.sum(axis=1), 1)
-                or (K > 1 and np.diag(switch).any())):
-            raise ValueError("switch is K x K in the order of models: rows summing to 1, a zero diagonal.")
-        if start is not None and start not in models:
-            raise ValueError(f"start {start!r} is not a regime.")
-        self.models = dict(models)
-        self.durations = durations
-        self.switch = switch
-        self.schedule = schedule
-        self.start = start
-        self.shared = shared
-
-    # #### The chain #### #
-
-    def _duration(self, name) -> float:
-        d = self.durations[name]
-        return d.mean() if hasattr(d, 'rvs') else float(d)
-
-    @property
-    def shares(self) -> pd.Series | None:
-        """Long-run share of time in each regime: nu_k E[D_k], nu the stationary law of `switch`."""
-        if self.durations is None:
-            return None
-        K = len(self.models)
-        a = np.vstack([self.switch.T - np.eye(K), np.ones(K)])
-        nu = np.linalg.lstsq(a, np.r_[np.zeros(K), 1.0], rcond=None)[0]
-        w = np.clip(nu, 0, None) * np.array([self._duration(name) for name in self.models])
-        return pd.Series(w / w.sum(), index=list(self.models))
-
-    @property
-    def transition(self) -> pd.DataFrame | None:
-        """A Markov chain's one-step transition matrix: diag(1 - 1/d) + diag(1/d) switch."""
-        if self.durations is None or any(hasattr(d, 'rvs') for d in self.durations.values()):
-            return None
-        leave = 1 / np.array([self._duration(name) for name in self.models])
-        return pd.DataFrame(
-            np.diag(1 - leave) + leave[:, None] * self.switch, index=list(self.models), columns=list(self.models)
-        )
-
-    @property
-    def params(self) -> pd.DataFrame:
-        """Each regime's model and parameters, with its expected duration and long-run share."""
-        shares = self.shares
-        rows = {}
-        for name, m in self.models.items():
-            row = {'model': type(m).__name__, 'sigma': m.sigma, 'delta': m.delta}
-            row.update({k: v for k, v in vars(m).items() if not k.startswith('_') and np.isscalar(v)})
-            if shares is not None:
-                row.update(duration=self._duration(name), share=shares[name])
-            rows[name] = row
-        return pd.DataFrame(rows)
-
-    def _chain(self, rng) -> np.ndarray:
-        names, K, n = list(self.models), len(self.models), self.length
-        k = names.index(self.start) if self.start is not None else rng.choice(K, p=self.shares.to_numpy())
-        out = np.empty(n, dtype=np.int64)
-        t = 0
-        while t < n:
-            d = self.durations[names[k]]
-            if hasattr(d, 'rvs'):
-                d = d.rvs(random_state=rng)
-                if d < 1 or d != int(d):
-                    raise ValueError("A duration law must give whole numbers of steps, at least 1.")
-            else:
-                d = rng.geometric(1 / d)
-            out[t:t + int(d)] = k
-            t += int(d)
-            k = rng.choice(K, p=self.switch[k])
-        return out
-
-    def _labels(self) -> np.ndarray:
-        """The regime index of each step and path (T x N)."""
-        if self.schedule is not None:
-            codes = pd.Index(list(self.models)).get_indexer(np.asarray(self.schedule))
-            if codes.shape != (self.length,) or (codes < 0).any():
-                raise ValueError("schedule needs one regime name per step.")
-            return np.repeat(codes[:, None].astype(np.int64), self.num_paths, axis=1)
-        rng = self._rng(6)  # the chain's own stream
-        if self.shared:
-            return np.repeat(self._chain(rng)[:, None], self.num_paths, axis=1)
-        return np.column_stack([self._chain(rng) for _ in range(self.num_paths)])
-
-    # #### The prices #### #
-
-    def _dependence(self, name, matrix, copula) -> tuple:
-        """Regime `name`'s matrix and copula: the one for every regime, or its entry in a dict."""
-        out = []
-        for x in (matrix, copula):
-            if isinstance(x, dict):
-                if set(x) - set(self.models):
-                    raise ValueError(f"Unknown regimes: {sorted(set(x) - set(self.models))}.")
-                x = x.get(name)
-            out.append(x)
-        return tuple(out)
-
-    def _run(self, k, name, matrix, copula) -> np.ndarray:
-        """Regime k's model, run over the whole horizon on its own seed: its log returns (T x N)."""
-        m = copy.copy(self.models[name])
-        m.__dict__.pop('white_noise', None)
-        m._length, m._num_paths = self.index, self.num_paths
-        m._seed = None if self.seed is None else int(
-            np.random.SeedSequence(self.seed, spawn_key=(7, k)).generate_state(1)[0]
-        )
-        self.models[name] = m
-        prices = m.transform(*self._dependence(name, matrix, copula)).to_numpy().reshape(m.length, -1)
-        start = np.full((1, m.num_paths), getattr(m, 'start_value', 100.0))
-        return np.diff(np.log(np.vstack([start, prices])), axis=0)
-
-    @_price_transform
-    def transform(self, matrix=None, copula=None) -> pd.Series | pd.DataFrame:
-        """
-        Generate regime-switching prices.
-
-        Parameters
-        ----------
-        matrix : pd.DataFrame or np.array, or dict, optional
-            One correlation matrix for every regime, or {name: matrix} to
-            switch the dependence with the regime (a regime left out has
-            independent paths).
-        copula : object or dict, optional
-            One copula for every regime, as in the other models, or
-            {name: copula}. A regime takes a matrix or a copula, not both.
-
-        Returns
-        -------
-        pd.Series | pd.DataFrame
-            Prices starting one step after 100.
-        """
-        if not self.shared and (matrix is not None or copula is not None):
-            raise ValueError("With one chain per path, paths in different regimes cannot share a matrix or copula.")
-        names = list(self.models)
-        self._lab = self._labels()
-        returns = np.stack([self._run(k, name, matrix, copula) for k, name in enumerate(names)])
-        self.regime = (
-            pd.Series(pd.Categorical.from_codes(self._lab[:, 0], names), index=self.index, name='regime')
-            if self.shared or self.num_paths == 1
-            else self.to_pandas(self._lab).apply(lambda c: pd.Categorical.from_codes(c, names))
-        )
-        return self.to_pandas(self.to_prices(np.take_along_axis(returns, self._lab[None], axis=0)[0]))
-
-
-def _intraday(m):
-    """
-    Each step's diffusion variance, its jumps, their count and one jump's
-    variance in log (T x N), after `transform`: what the OHLC bridge needs so
-    that the open does not predict the rest of the step. With regimes, each
-    step's come from its regime's model.
-    """
-    if isinstance(m, Regimes):
-        parts = zip(*(_intraday(r) for r in m.models.values()))
-        return tuple(np.take_along_axis(np.stack(p), m._lab[None], axis=0)[0] for p in parts)
-    if isinstance(m, LevyStable):
-        raise ValueError("ohlc needs each step's variance; LevyStable's stable steps have none.")
-    shape = (m.length, m.num_paths)
-    if isinstance(m, Heston):
-        var = m.variance.to_numpy().reshape(shape) * m.delta
-    else:
-        var = np.full(shape, m.sigma**2 * m.delta)
-    if isinstance(m, (Cyclical, _Cycle)):
-        # The cycle's own shock, of variance amplitude^2 (1 - rho^2) per step
-        var = var + m.amplitude**2 * (1 - 0.5 ** (2 * m.delta / m.halflife))
-    if isinstance(m, (Merton, _Jumps)):
-        return var, m.jumps.to_numpy().reshape(shape), m._jump_count, np.full(shape, m.var)
-    return var, np.zeros(shape), np.zeros(shape, dtype=int), np.zeros(shape)
-
-
-def _normals(m, slices, rng, matrix, copula) -> np.ndarray:
-    """`slices` normal draws per step and path (T x slices x N), as dependent across paths as the model's shocks."""
-    if copula is not None:
-        z = norm.ppf(m._copula_uniforms(copula, m.length * slices, rng, matrix))
-    else:
-        z = rng.standard_normal((m.length * slices, m.num_paths))
-        if matrix is not None:
-            z = m.cholesky_transform(z, matrix)
-    return z.reshape(m.length, slices, m.num_paths)
-
-
-def _bars(m, prices, matrix, copula, overnight, slices=8):
-    """
-    Open, high, low and close bars around a price model's closes (its `ohlc`
-    argument). Each step's log move is a Brownian bridge, in the step's own
-    variance-time, from the previous close to this one: the open is the bridge
-    at the `overnight` share of the step, and the high and low are its exact
-    maximum and minimum over the session, drawn on `slices`. The bridge uses
-    each model's own variance per step and places each jump at its own random
-    time, so the open does not predict the rest of the step. Its draws come
-    from the model's stream 5, with the model's `matrix` or `copula`. The
-    closes are the model's, unchanged.
-    """
-    if not 0 <= overnight < 1:
-        raise ValueError("ohlc (the overnight share) must be in [0, 1).")
-    var, jumps, count, jump_var = _intraday(m)
-    shape = (m.length, m.num_paths)
-    rng = m._rng(5)  # the bars' own stream
-    if isinstance(m, Regimes) and (matrix is not None or copula is not None):
-        # Each step's draws follow its regime's matrix or copula (one chain for all paths)
-        z = np.stack([_normals(m, slices, rng, *m._dependence(name, matrix, copula)) for name in m.models])
-        z = z[m._lab[:, 0], np.arange(m.length)]
-    else:
-        z = _normals(m, slices, rng, matrix, copula)
-
-    # Each of a step's n jumps lands overnight with probability `overnight`, so
-    # the overnight and session jumps are independent, as Poisson arrivals are;
-    # given the step's total, the k that land overnight sum to a normal with
-    # mean total k / n and variance var k (n - k) / n
-    k = rng.binomial(count, overnight)
-    n = np.maximum(count, 1)
-    night = jumps * k / n + np.sqrt(jump_var * k * (count - k) / n) * rng.standard_normal(shape)
-    day = jumps - night
-
-    # Walk a Brownian bridge in each step's variance-time, from the previous
-    # close to this close less its jumps: the open, then the end of each
-    # session slice, keeping only the running high and low
-    c1 = np.log(prices.to_numpy(dtype=float)).reshape(shape)
-    c0 = np.vstack([np.full((1, m.num_paths), np.log(getattr(m, 'start_value', 100.0))), c1[:-1]])
-    end = c1 - jumps
-    after = 1 + rng.integers(0, slices, shape)  # the slice whose end the session's jumps land on
-    tau = (1 - overnight) / slices * var  # each slice's variance-time
-    x, p = c0, 0.0
-    for i in range(slices + 1):
-        t = overnight + (1 - overnight) * i / slices
-        x = end if i == slices else (
-            x + (t - p) / (1 - p) * (end - x) + np.sqrt((t - p) * (1 - t) / (1 - p) * var) * z[:, i]
-        )
-        point = x + night + day * (i >= after)  # the overnight jumps before the open
-        if i == 0:
-            opened = high = low = point
-        else:
-            # Exact high and low of a Brownian bridge over the slice, from its ends
-            a, b = previous, point
-            high = np.maximum(high, (a + b + np.sqrt((b - a)**2 - 2 * tau * np.log(rng.random(shape)))) / 2)
-            low = np.minimum(low, (a + b - np.sqrt((b - a)**2 - 2 * tau * np.log(rng.random(shape)))) / 2)
-        previous, p = point, t
-    o, c = np.exp(opened), prices.to_numpy(dtype=float).reshape(shape)
-    # The high and low hold the open and close; this makes it exact after rounding
-    bars = dict(
-        Open=o,
-        High=np.maximum(np.exp(high), np.maximum(o, c)),
-        Low=np.minimum(np.exp(low), np.minimum(o, c)),
-    )
-    return pd.concat({**{f: m.to_pandas(v) for f, v in bars.items()}, 'Close': prices}, axis=1)

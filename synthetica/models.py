@@ -55,6 +55,7 @@ def _price_transform(transform):
         self.spreads = None  # no spreads left over from an earlier call
         if cointegrate is not None:
             prices, self.spreads = stats.cointegrate(prices, cointegrate, weights, level, fixed)
+        self._prices = prices  # the closes this call's states belong to (for charts with model=)
         return prices if ohlc is None else _bars(self, prices, matrix, copula, ohlc)
 
     # Not functools.wraps: its __wrapped__ would show the old signature

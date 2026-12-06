@@ -16,6 +16,11 @@ dependencies = [
 [project.urls]
 Repository = "https://github.com/ActurialCapital/synthetica"
 
+[project.optional-dependencies]
+plot = [
+    "plotly>=6.1",
+]
+
 [build-system]
 requires = ["uv_build>=0.9.11,<0.10"]
 build-backend = "uv_build"
@@ -26,11 +31,13 @@ module-root = ""
 
 [dependency-groups]
 dev = [
+    "plotly>=6.1",
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
     "pyvinecopulib>=1.0.1",
     "statsmodels>=0.15.0",
 ]
 docs = [
-    "matplotlib>=3.11.2",
+    "kaleido>=1.0",
+    "plotly>=6.1",
 ]

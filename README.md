@@ -19,7 +19,7 @@ it against its closed form.
 
 **Contents:** [Installation](#installation) · [Quick start](#quick-start) ·
 [How it works](#how-it-works) · [Models](#models) · [Dependence across paths](#dependence-across-paths) ·
-[Cointegration](#cointegration) · [OHLC bars](#ohlc-bars) · [Regimes](#regimes) · [Reproducibility](#reproducibility) ·
+[Cointegration](#cointegration) · [OHLC bars](#ohlc-bars) · [Regimes](#regimes) · [Charts](#charts) · [Reproducibility](#reproducibility) ·
 [Testing](#testing) · [Contributing](#contributing) · [License](#license)
 
 ## Installation
@@ -36,7 +36,7 @@ uv add "python-synthetica @ git+https://github.com/ActurialCapital/synthetica@0.
 
 Python 3.11 or later, with numpy ≥ 1.26.4, pandas ≥ 2.2.2 and scipy ≥ 1.13.1. Copulas take any
 copula object; [pyvinecopulib](https://github.com/vinecopulib/pyvinecopulib)'s work as they are
-(`pip install pyvinecopulib`).
+(`pip install pyvinecopulib`). Charts need plotly: `pip install "python-synthetica[plot]"`.
 
 ## Quick start
 
@@ -45,7 +45,7 @@ import synthetica as sth
 
 model = sth.GeometricBrownianMotion(length=252, num_paths=5, seed=42)
 prices = model.transform()
-prices.plot()
+prices.sth.paths(labels=True)  # the chart below (pip install "python-synthetica[plot]")
 ```
 
 `transform()` returns a pandas DataFrame with one row per step and one column per path
@@ -55,10 +55,11 @@ way: build it with its parameters and a `seed`, then call `transform()`.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/static/quickstart-dark.svg">
-  <img alt="Five GBM price paths over one year, all starting at 100; path_2 ends near 118, path_5 near 97" src="docs/static/quickstart-light.svg" width="100%">
+  <img alt="Five GBM price paths over one year from 100, three in colour and two in grey; path_2 ends near 118, path_5 near 97" src="docs/static/quickstart-light.svg" width="100%">
 </picture>
 
 Five paths at the defaults (drift μ = 5.8% and volatility σ = 12.5% a year), each starting from 100.
+Drawn with `prices.sth.paths(labels=True)`.
 
 ## How it works
 
@@ -154,19 +155,22 @@ S_k = S_{k-1}\exp\!\Big(\text{mean} + \big(\mu - \tfrac{1}{2}\sigma^2\big)\Delta
 | `mean` | constant added to every log return; keep 0 for a pure GBM | `0` |
 
 ```python
+import numpy as np
 import synthetica as sth
 
 gbm = sth.GeometricBrownianMotion(length=252, num_paths=400, mu=0.08, sigma=0.2, seed=7)
 prices = gbm.transform()  # 252 x 400 DataFrame; row 0 is one step after S0 = 100
+t = np.arange(1, 253) / 252                  # each row's time, in years
+prices.sth.fan(mean=100 * np.exp(0.08 * t))  # the chart below: the exact mean S0 exp(mu t)
 ```
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/static/gbm-dark.svg">
-  <img alt="Fan of 400 GBM price paths over one year: a 5 to 95 percent band, the median, six sample paths and the exact mean line rising at mu" src="docs/static/gbm-light.svg" width="100%">
+  <img alt="Fan of 400 GBM price paths over one year: a 5 to 95 percent band, the median, six thin sample paths and the exact mean rising at mu" src="docs/static/gbm-light.svg" width="100%">
 </picture>
 
 The band holds the middle 90% of 400 paths; the median grows at μ − σ²/2 and stays below the mean,
-which grows at μ.
+which grows at μ. Drawn with `prices.sth.fan(mean=100 * np.exp(0.08 * t))`.
 **Tested:** `test_gbm_moments` checks on 4,000 paths that the log returns have mean
 $(\mu - \sigma^2/2)\Delta$ and variance $\sigma^2\Delta$ and that $S_T/S_0$ averages $e^{\mu T}$, and
 `test_gbm` checks that the log returns pass a Shapiro-Wilk normality test.
@@ -232,11 +236,12 @@ variance = h.variance  # the variance behind each step's return, 0 where it hit 
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/static/heston-dark.svg">
-  <img alt="Two stacked panels over two years: five Heston price paths with one highlighted, and below their variance, which mean-reverts to the dashed long-run theta and touches zero" src="docs/static/heston-light.svg" width="100%">
+  <img alt="Two stacked panels over two years: five Heston price paths, and below their variance, which swings from zero to five times its long-run level" src="docs/static/heston-light.svg" width="100%">
 </picture>
 
-The variance reverts to θ = 0.04 but swings from zero to five times θ; near 1.9 years the
-highlighted path's variance sits at zero for eight steps, and its price then moves only by the drift.
+The variance reverts to θ = 0.04 but swings from zero to five times θ, and each path's sits at zero
+on some steps (from 1 to 20 of them), where its price moves only by the drift. Drawn with
+`prices.sth.paths(model=h)`, which adds the model's `variance` below.
 **Tested:** `test_heston_martingale_and_variance` checks, with ν = 1 so the variance hits zero often,
 that $E[S_T] = S_0e^{rT}$ and that the summed squared log returns match
 $\theta T + (v_0 - \theta)(1 - e^{-\kappa T})/\kappa$, and `test_copula_own_innovations` checks that
@@ -284,18 +289,19 @@ whatever the jump parameters; with negative jumps, the drift between jumps is ab
 import synthetica as sth
 
 kw = dict(length=756, mu=0.08, sigma=0.15, seed=1)
-merton = sth.Merton(lmbda=4, jump_mu=-0.06, var=0.03**2, **kw).transform()
+model = sth.Merton(lmbda=4, jump_mu=-0.06, var=0.03**2, **kw)
+merton = model.transform()
 gbm = sth.GeometricBrownianMotion(**kw).transform()  # same seed: the same diffusion shocks
 ```
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/static/merton-dark.svg">
-  <img alt="One Merton price path over three years with its twelve jump days marked as orange dots, next to a GBM path with the same shocks and no jumps" src="docs/static/merton-light.svg" width="100%">
+  <img alt="One Merton price path over three years with its twelve jumps marked as dots: the price drops at most of them and climbs between them" src="docs/static/merton-light.svg" width="100%">
 </picture>
 
-The orange dots are the path's twelve jumps, as many as it expects in three years; between them it
-gains on the GBM with the same shocks, because its drift carries $-\lambda\bar{k} \approx$ +23% a year
-to pay for them.
+The dots are the path's twelve jumps, as many as it expects in three years; between them it climbs
+faster than μ, because its drift carries $-\lambda\bar{k} \approx$ +23% a year to pay for them. Drawn
+with `merton.sth.paths(model=model)`, which marks the model's `jumps`.
 **Tested:** `test_merton_moments` checks, with λ = 25 jumps a year, that $E[S_T] = S_0e^{\mu T}$ and
 that the per-step variance is $\sigma^2\Delta + \lambda\Delta(\mu_J^2 + v_J)$, and `test_merton`
 checks that the log returns have moves beyond 3 standard deviations.
@@ -349,12 +355,12 @@ returns = np.log(prices).diff()
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/static/levy-dark.svg">
-  <img alt="Share of 20,000 Lévy stable daily log returns larger than x, on a log scale, against a normal with the same interquartile range: the Lévy curve declines slowly as a power law while the normal curve drops below one in a million before x reaches 3.5%" src="docs/static/levy-light.svg" width="100%">
+  <img alt="Share of 20,000 Lévy stable daily log returns larger than x, on a log scale, against a normal with the same median and interquartile range: the Lévy curve declines slowly as a power law while the normal curve falls off a cliff before x reaches 3%" src="docs/static/levy-light.svg" width="100%">
 </picture>
 
 The share of days with a move larger than x falls like a power law for Lévy returns and drops off
-a cliff for a normal with the same interquartile range: beyond 5%, about 1 day in 170 against
-1 in 3 trillion.
+a cliff for a normal with the same median and interquartile range: beyond 5%, about 1 day in 170
+against 1 in 3 trillion, and the largest Lévy move is 40%. Drawn with `prices.sth.tails()`.
 **Tested:** each path's log returns match the stable quantiles for scale σΔ^(1/α) within five
 standard errors, and a correlation matrix ρ gives Kendall's τ = (2/π) arcsin ρ between paths.
 
@@ -402,11 +408,12 @@ prices = model.transform()
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/static/seasonal-dark.svg">
-  <img alt="A band of 400 seasonal GBM price paths over three years with the exact mean rising and falling every year around the dashed GBM trend" src="docs/static/seasonal-light.svg" width="100%">
+  <img alt="A band of 400 seasonal GBM price paths over three years, with the exact mean and the median rising and falling every year" src="docs/static/seasonal-light.svg" width="100%">
 </picture>
 
-The exact mean (orange) peaks at the same time every year and swings around the GBM trend (dashed);
-the band holds the middle 90% of 400 paths.
+The exact mean (orange) peaks at the same time every year, around a GBM trend of 5% a year; the band
+holds the middle 90% of 400 paths. Drawn with `prices.sth.fan(mean=...)`, the mean from the formula
+above.
 **Tested:** on 20,000 paths, the mean price matches $E[S_t]$ above at five dates through the cycle.
 
 <a name="cyclical"></a>
@@ -458,11 +465,12 @@ cycle = model.cycle  # the cycle behind each row, in log price
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/static/cyclical-dark.svg">
-  <img alt="Three cyclical GBM price paths over twelve years, with their cycles below: each lasts about four years with its own timing and size" src="docs/static/cyclical-light.svg" width="100%">
+  <img alt="Two stacked panels over twelve years: three cyclical GBM price paths, and below their cycles, each lasting about four years with its own timing and size" src="docs/static/cyclical-light.svg" width="100%">
 </picture>
 
 Three paths over 12 years: their cycles last about four years, each with its own timing and size,
-and the prices carry them on top of the trend.
+and the prices carry them on top of the trend. Drawn with `model.transform().sth.paths(model=model)`,
+which adds the model's `cycle` below.
 **Tested:** on 2,000 paths, the cycle's standard deviation is `amplitude`, its autocorrelation is
 $\rho^k\cos(\lambda k)$ at a quarter, one and two years, and the mean price is $S_0e^{\mu t}$.
 
@@ -506,19 +514,20 @@ with `Merton`'s jumps.
 ```python
 import synthetica as sth
 
-kw = dict(length=756, rho=-0.7, seed=2)
-bates = sth.Bates(lmbda=4, jump_mu=-0.06, var=0.03**2, **kw).transform()
-heston = sth.Heston(**kw).transform()  # same seed: the same path without the jumps
+kw = dict(length=756, num_paths=2, rho=-0.7, seed=2)
+model = sth.Bates(lmbda=4, jump_mu=-0.06, var=0.03**2, **kw)
+bates = model.transform()
+heston = sth.Heston(**kw).transform()  # same seed: the same paths without the jumps
 ```
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/static/bates-dark.svg">
-  <img alt="Two stacked panels over three years: a Bates price path with its ten jumps marked as orange dots next to the Heston path with the same seed, and below the variance both share, which swings from zero to four times its long-run level" src="docs/static/bates-light.svg" width="100%">
+  <img alt="Two stacked panels over three years: two Bates price paths with their jumps marked as dots, ten each, and below their variance, which swings from zero to five times its long-run level" src="docs/static/bates-light.svg" width="100%">
 </picture>
 
-The dots are the path's ten jumps; the Heston path with the same seed has none, and both share the
-variance below, which swings from zero to four times θ. Between jumps the Bates path climbs faster,
-since its drift pays for the jumps, and it ends above the Heston path (79 against 72).
+The dots are each path's ten jumps, as many as λ = 4 a year gives in three years; the variance below
+swings from zero to five times θ, and the paths end far apart (75 and 137). Drawn with
+`bates.sth.paths(model=model)`.
 **Tested:** `test_bates_mean` checks, with 25 jumps a year, that $E[S_T] = S_0e^{rT}$, and
 `test_combined_models` that `Bates / Heston` equals `Merton / GeometricBrownianMotion` path by path
 with one seed.
@@ -558,12 +567,11 @@ variance = model.variance
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/static/seasonal-heston-dark.svg">
-  <img alt="Two stacked panels over three years: a band of 400 seasonal Heston paths with the exact mean peaking every year around the dashed Heston trend and one highlighted path, and below that path's variance, low for a year and a half and then in bursts up to 0.21" src="docs/static/seasonal-heston-light.svg" width="100%">
+  <img alt="A band of 400 seasonal Heston price paths over three years with the exact mean peaking every year" src="docs/static/seasonal-heston-light.svg" width="100%">
 </picture>
 
-The exact mean (orange) peaks every year around Heston's trend $S_0e^{rt}$ (dashed), and the band
-holds the middle 90% of 400 paths. Below, the highlighted path's variance stays low for a year and
-a half, then comes in bursts up to 0.21, five times θ.
+The exact mean (orange) peaks every year around Heston's trend $S_0e^{rt}$, and the band holds the
+middle 90% of 400 paths. Drawn with `prices.sth.fan(mean=...)`.
 **Tested:** `test_combined_models` checks that `SeasonalHeston / Heston` equals
 `Seasonal / GeometricBrownianMotion` path by path with one seed.
 
@@ -604,11 +612,12 @@ cycle, variance = model.cycle, model.variance
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/static/cyclical-heston-dark.svg">
-  <img alt="Three stacked panels over twelve years: three cyclical Heston price paths, their cycles of about four years, and each path's own variance, which comes in bursts" src="docs/static/cyclical-heston-light.svg" width="100%">
+  <img alt="Three stacked panels over twelve years: three cyclical Heston price paths, each path's own variance in bursts, and their cycles of about four years" src="docs/static/cyclical-heston-light.svg" width="100%">
 </picture>
 
-Three paths over 12 years: their cycles (middle) last about four years, and each has its own
-variance (bottom), in bursts up to 0.2–0.28, so the paths end far apart, from 75 to 384.
+Three paths over 12 years: each has its own variance (middle), in bursts up to 0.2–0.28, and its own
+cycle of about four years (bottom), so the paths end far apart, from 75 to 384. Drawn with
+`model.transform().sth.paths(model=model)`, which adds the model's `variance` and `cycle`.
 **Tested:** `test_combined_models` checks that `CyclicalHeston / Heston` equals
 `Cyclical / GeometricBrownianMotion` path by path with one seed (the same cycle).
 
@@ -632,18 +641,19 @@ Seasonal's `amplitude`, `omega` and `peak` as keywords, with Seasonal's defaults
 ```python
 import synthetica as sth
 
-model = sth.SeasonalMerton(756, 400, mu=0.05, sigma=0.15, lmbda=4, jump_mu=-0.06, var=0.03**2,
+model = sth.SeasonalMerton(756, 2, mu=0.05, sigma=0.15, lmbda=4, jump_mu=-0.06, var=0.03**2,
                            amplitude=0.15, peak=0.25, seed=3)
 prices = model.transform()
 ```
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/static/seasonal-merton-dark.svg">
-  <img alt="A band of 400 seasonal Merton price paths over three years with the exact mean peaking every year around the dashed Merton trend, and one highlighted path that drops at each of its five jumps, marked as orange dots" src="docs/static/seasonal-merton-light.svg" width="100%">
+  <img alt="Two seasonal Merton price paths over three years that peak every year and drop at their jumps, marked as dots" src="docs/static/seasonal-merton-light.svg" width="100%">
 </picture>
 
-The exact mean (orange) keeps the season around Merton's trend $100\,e^{\mu t}$ (dashed); the
-highlighted path drops at each of its five jumps (dots) and climbs a little faster between them.
+Both paths rise and fall with the season every year and drop at their jumps (15 and 12 in three
+years, dots), climbing a little faster between them. Drawn with
+`model.transform().sth.paths(model=model)`.
 **Tested:** `test_combined_models` checks that `SeasonalMerton / Merton` equals
 `Seasonal / GeometricBrownianMotion` path by path with one seed.
 
@@ -679,7 +689,7 @@ prices, cycle = model.transform(), model.cycle
 </picture>
 
 Each path has its own cycle (below) and about one jump a year (11, 11 and 10 in 12 years, dots),
-each about −10%.
+each about −10%. Drawn with `model.transform().sth.paths(model=model)`.
 **Tested:** `test_combined_models` checks that `CyclicalMerton / Merton` equals
 `Cyclical / GeometricBrownianMotion` path by path with one seed.
 
@@ -721,17 +731,18 @@ import numpy as np
 import synthetica as sth
 
 kappa = np.log(2) / (20 / 252)  # a half-life of 20 trading days
-high = sth.MeanReverting(120, sigma=0.2, start_value=1.0, kappa=kappa, mu=0.5, seed=1).transform()
-low = sth.MeanReverting(120, sigma=0.2, start_value=0.0, kappa=kappa, mu=0.5, seed=2).transform()
+levels = sth.MeanReverting(120, 300, sigma=0.2, start_value=1.0, kappa=kappa, mu=0.5, seed=1).transform()
+expected = 0.5 + (1.0 - 0.5) * np.exp(-kappa * np.arange(1, 121) / 252)  # mu + (x0 - mu) e^(-kappa t)
 ```
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/static/ou-dark.svg">
-  <img alt="Two mean-reverting paths over 120 trading days, one starting at 1.0 and one at 0.0, converging on mu = 0.5 along dashed expected paths, with the 20-day half-life marked where each expected path has closed half its gap" src="docs/static/ou-light.svg" width="100%">
+  <img alt="A band of 300 mean-reverting paths over 120 trading days, all starting at 1.0 and closing on mu = 0.5 along the expected path" src="docs/static/ou-light.svg" width="100%">
 </picture>
 
-Two paths start 0.5 above and below μ; the expected path μ + (x₀ − μ)e^(−κt) (dashed) closes half
-the gap every 20 trading days.
+300 paths start at 1.0; their mean follows the expected path μ + (x₀ − μ)e^(−κt), closing half the
+gap to μ = 0.5 every 20 trading days (0.752 after 20 days, against 0.75), and after 120 days the
+band holds 0.42 to 0.58. Drawn with `levels.sth.fan(mean=expected)`.
 **Tested:** with a half-life of h steps the lag-1 coefficient is 2^(−1/h) and the variance after
 T is σ²(1 − e^(−2κT))/(2κ); κ = 0 adds the white noise exactly, and a non-zero `mean` raises.
 
@@ -779,12 +790,12 @@ rates = sth.CIR(5 * 252, 500, start_value=0.05, mu=0.03, kappa=0.8, sigma=0.3, s
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/static/cir-dark.svg">
-  <img alt="CIR rates over 5 years with the Feller condition violated: a few thin paths, a 5 to 95 percent band whose lower edge sits at zero, the exact mean decaying from 5% to 3%, and one highlighted path that stays at zero for 90 days without going below" src="docs/static/cir-light.svg" width="100%">
+  <img alt="A band of 500 CIR rate paths over 5 years with the Feller condition violated: the lower edge of the 5 to 95 percent band sits at zero, and the exact mean decays from 5% to 3% above the median" src="docs/static/cir-light.svg" width="100%">
 </picture>
 
-Over 500 paths the mean decays from 5% to 3% as μ + (r₀ − μ)e^(−κt), the band's lower edge sits
-at zero, and the highlighted path spends 90 days at exactly zero but never goes below (the time at zero
-comes from the scheme; the exact process only touches zero).
+Over 500 paths the mean decays from 5% to 3% as μ + (r₀ − μ)e^(−κt), and the band's lower edge sits
+at zero: 85% of the paths touch zero but none goes below (the time at zero comes from the scheme;
+the exact process only touches zero). Drawn with `rates.sth.fan(mean=...)`.
 **Tested:** with Feller violated (r₀ = 0, μ = 0.02, κ = 0.5, σ = 0.3) every rate is ≥ 0 and the
 one-year mean and variance match the exact CIR moments; a non-zero `mean` raises.
 
@@ -822,10 +833,12 @@ acf = [x.autocorr(k) for k in range(1, 16)]  # sample ACF, lags 1-15
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/static/ar-dark.svg">
-  <img alt="Bar chart of the sample autocorrelation of one 5,000-step AR(2) path with ar = [1.2, -0.7] at lags 1 to 15: a damped wave with a period of about 8 steps, with the Yule–Walker values as orange dots on top of the bars." src="docs/static/ar-light.svg" width="100%">
+  <img alt="300 steps of an AR(2) signal with ar = [1.2, -0.7], swinging up and down in irregular cycles of about eight steps" src="docs/static/ar-light.svg" width="100%">
 </picture>
 
-The sample ACF of one long path sits on the Yule–Walker values ρ₁ = a₁ / (1 − a₂), ρₖ = a₁ρₖ₋₁ + a₂ρₖ₋₂, a damped wave because this AR(2) has complex roots.
+This AR(2) has complex roots, so the signal swings in irregular cycles of about 8 steps: its
+autocorrelation is the damped wave of the Yule–Walker values ρ₁ = a₁ / (1 − a₂),
+ρₖ = a₁ρₖ₋₁ + a₂ρₖ₋₂. Drawn with `x.iloc[:300].sth.paths()`, its first 300 steps.
 **Tested:** least squares on the two lags of 200 paths of 1,000 steps with `ar=[0.5, -0.3]` recovers both coefficients within 0.01.
 
 <a name="narma"></a>
@@ -877,10 +890,11 @@ y_tanh = sth.NARMA(300, stabilize='tanh', seed=7).transform()  # bounded in (-1,
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/static/narma-dark.svg">
-  <img alt="Two stacked panels over 300 steps. Top: a NARMA-10 output that hovers around 0.4 and climbs to about 0.95 near step 55. Bottom: the uniform inputs between 0 and 0.5 that drive it, with a run of large inputs just before the climb." src="docs/static/narma-light.svg" width="100%">
+  <img alt="300 steps of a NARMA-10 output that hovers around 0.4 and climbs to about 0.95 near step 55" src="docs/static/narma-light.svg" width="100%">
 </picture>
 
-A run of large inputs around steps 35–55 lifts the output to about 0.95 before it settles back near 0.4; `transform` returns only y, so the chart rebuilds the inputs from the same seeded draw.
+The output hovers near 0.4; a run of large inputs around steps 35–55 lifts it to about 0.95 before it
+settles back. Drawn with `y.sth.paths()`.
 **Tested:** with `a=[0, 0, 1, 0]` the output is u(k − n + 1)·u(k), whose autocorrelation is 3/7 at lag n − 1 and 0 at lag n, and with n = 1 a `matrix` or `copula` passes its Kendall's τ to the outputs; 10,000-step NARMA-10 paths stay finite with `'redraw'` (alone, with a matrix, with a vine copula) and inside (−1, 1) with `'tanh'`.
 
 ## Dependence across paths
@@ -897,12 +911,12 @@ A run of large inputs around steps 35–55 lifts the output to about 0.95 before
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/static/matrix-paths-dark.svg">
-  <img alt="Three panels of two GBM price paths over two years with the same first leg: at correlation -0.8 the second leg mirrors the first, at 0 it ignores it, at +0.8 it follows it" src="docs/static/matrix-paths-light.svg" width="100%">
+  <img alt="Three side-by-side panels of two GBM price paths over two years with the same first leg: at correlation -0.8 the second leg mirrors the first, at 0 it ignores it, at +0.8 it follows it" src="docs/static/matrix-paths-light.svg" width="100%">
 </picture>
 
 With one seed, leg 1 is the same in every panel, and leg 2 is ρ times leg 1's shock plus
 √(1 − ρ²) times its own: it mirrors leg 1 at ρ = −0.8, ignores it at 0 and follows it at +0.8
-(daily-return correlations −0.79, −0.02 and +0.78).
+(daily-return correlations −0.79, −0.02 and +0.78). Drawn with `sth.plot.paths({...})`, one panel per matrix.
 
 ```python
 import numpy as np
@@ -917,13 +931,13 @@ on extreme days:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/static/copula-paths-dark.svg">
-  <img alt="Two pairs of GBM price paths over two years with the same Kendall tau of 0.6 and the same first leg: with a Gaussian matrix the legs crash together on 13 days, with a Clayton copula on 19" src="docs/static/copula-paths-light.svg" width="100%">
+  <img alt="Two side-by-side panels of two GBM price paths over two years with the same Kendall tau of 0.6 and the same first leg: with a Gaussian copula the legs crash together on 13 days, with a Clayton copula on 19" src="docs/static/copula-paths-light.svg" width="100%">
 </picture>
 
 Both panels have Kendall's τ = 0.6 and the same leg 1, and leg 2 comes from the same random draw
 put through each dependence, so the only difference is the dependence. On average the legs move
 together just as much; on their worst days they part with the matrix and fall together with
-Clayton: 19 days in two years when both are in their worst 5%, against 13.
+Clayton: 19 days in two years when both are in their worst 5%, against 13. Drawn with `sth.plot.crashes({...})`.
 
 ```python
 import numpy as np
@@ -950,11 +964,12 @@ The rank view shows the same thing on 2,000 days: each dot is one day's pair of 
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/static/dependence-dark.svg">
-  <img alt="Two scatter plots of the return ranks of two paths with the same Kendall tau of 0.6: with a Gaussian matrix the worst days are shared 45 times in 100, with a Clayton copula 84 times" src="docs/static/dependence-light.svg" width="100%">
+  <img alt="Two scatter plots of the return ranks of two paths with the same Kendall tau of 0.6: with a Gaussian matrix the worst days are shared 45 times in 99, with a Clayton copula 84 times" src="docs/static/dependence-light.svg" width="100%">
 </picture>
 
-Of path 1's 100 worst days, 45 are also among path 2's worst with the matrix, and 84 with the
-Clayton copula; the best days go the other way (48 and 21).
+Of path 1's 99 worst days (its worst 5%), 45 are also among path 2's worst with the matrix, and 84
+with the Clayton copula; the best days go the other way (48 and 21). Drawn with
+`sth.plot.ranks({...})`, one panel per dependence.
 
 For more than two paths, a vine chains pair copulas: here Clayton ties legs 1 and 2, Gumbel ties
 legs 2 and 3, and legs 1 and 3 are independent given leg 2 (`pv.Bicop()` is the independence
@@ -962,11 +977,12 @@ copula).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/static/vine-paths-dark.svg">
-  <img alt="Three GBM price paths over two years from a vine copula, with a strip below marking the days when legs 1 and 2 crash together, legs 2 and 3 rally together, and legs 1 and 3 crash together" src="docs/static/vine-paths-light.svg" width="100%">
+  <img alt="Three scatter plots of the return ranks of a three-leg vine: legs 1 and 2 share their worst days, legs 2 and 3 their best days, and legs 1 and 3 neither much" src="docs/static/vine-paths-light.svg" width="100%">
 </picture>
 
-Legs 1 and 2 share their crashes and legs 2 and 3 their rallies; legs 1 and 3, tied only through
-leg 2, crash together less often.
+Over 2,000 days, legs 1 and 2 (Clayton) share their crashes: 77 of their 99 worst days in common,
+against 20 of their best; legs 2 and 3 (Gumbel) share their rallies (73 against 38); legs 1 and 3,
+tied only through leg 2, share 36 and 19. Drawn with `sth.plot.ranks({...})`, one panel per pair.
 
 ```python
 gumbel = pv.Bicop(family=pv.families.gumbel, parameters=np.array([[2.5]]))  # tau 0.6
@@ -1095,13 +1111,14 @@ sth.cointegrate(legs, halflife=20)`, with `weights`, `level` and `fixed` as abov
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/static/cointegrated-dark.svg">
-  <img alt="Two stacked panels over two years: two GBM legs made cointegrated with a 20-day half-life, which move together, and below their log spread three ways: the legs' own spread wandering from -0.45 to 0.53, the 20-day spread staying within 0.23 of zero, and a spread that reverts for a year and then wanders off to -0.58" src="docs/static/cointegrated-light.svg" width="100%">
+  <img alt="Two stacked panels over two years: two GBM legs made cointegrated with a 20-day half-life, which move together, and below their log spread, which stays within 0.23 of zero" src="docs/static/cointegrated-light.svg" width="100%">
 </picture>
 
-Without an edge, the legs' spread wanders from −0.45 to 0.53 in two years. With a 20-day half-life
-it stays within 0.23 of its level, with a standard deviation of 0.085 (0.079 in theory), and the
-legs move together. With the edge stopping after a year, the spread follows the 20-day one, then
-wanders off to −0.58: the pair has broken.
+With a 20-day half-life the spread stays within 0.23 of its level, with a standard deviation of 0.085
+(0.079 in theory), and the legs move together. Without the edge (`cointegrate=np.inf`, the same legs)
+their spread wanders from −0.45 to 0.53 in two years, and with the edge stopping after a year it
+wanders off to −0.58: the pair has broken. Drawn with
+`model.transform(cointegrate=20).sth.paths(model=model)`, which adds the model's `spreads` below.
 
 More legs work the same way. With the default weights, every path is tied to the first, so the legs
 share one trend and every pair of them reverts with the same half-life:
@@ -1125,13 +1142,13 @@ partial = sth.GeometricBrownianMotion(756, 2, seed=4).transform(cointegrate=20, 
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/static/cointegrated-legs-dark.svg">
-  <img alt="Two stacked panels over three years on the same scale: five GBM legs that wander apart from 56 to 144, and the same legs made cointegrated with a 20-day half-life, which stay together between about 80 and 125" src="docs/static/cointegrated-legs-light.svg" width="100%">
+  <img alt="Two side-by-side panels over three years on the same scale: five GBM legs that wander apart from 56 to 144, and the same legs made cointegrated with a 20-day half-life, which stay together between about 80 and 125" src="docs/static/cointegrated-legs-light.svg" width="100%">
 </picture>
 
 The same five legs without and with the edge: on their own they end anywhere from 56 to 144, with
 pairs up to 1.00 apart in log; cointegrated, every pair stays within 0.33 and they end between 89
 and 101. With different half-lives per spread, the pairs that mix two spreads still revert, but not
-with one half-life.
+with one half-life. Drawn with `sth.plot.paths({...})`, one panel per call.
 **Tested:** for a pair with a hedge ratio (on Heston legs), a break, an edge that starts late, a
 moving level, a basket with a fixed leg and two pairs with their own half-lives, every spread is the
 AR(1) above to 1e-12, and the fixed and free legs are unchanged; with the default weights all 10
@@ -1200,13 +1217,14 @@ leg1 = bars.xs("path_1", axis=1, level=1)          # one leg's Open, High, Low, 
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/static/ohlc-dark.svg">
-  <img alt="63 days of daily OHLC bars for the two legs of a cointegrated Bates pair, each bar a vertical line from low to high with the open ticked on the left and the close on the right; on day 34 leg 1 opens about 7% below its previous close, a jump that landed overnight" src="docs/static/ohlc-light.svg" width="100%">
+  <img alt="63 days of daily OHLC bars for the two legs of a cointegrated Bates pair, each bar a vertical line from low to high with the open ticked on the left and the close on the right; on 17 February leg 1 opens about 7% below its previous close, a jump that landed overnight" src="docs/static/ohlc-light.svg" width="100%">
 </picture>
 
 Three months of a cointegrated Bates pair. Most opens sit near the previous close, with 30% of the
-day's variance overnight; on day 34 a jump landed overnight and leg 1 opens about 7% below its
-previous close. Over 100,000 bars with these settings, the overnight move does not predict the rest
-of the day (correlation 0.006) and holds 29.4% of its variance.
+day's variance overnight; on 17 February (session 34) a jump landed overnight and leg 1 opens about
+7% below its previous close. Over 100,000 bars with these settings, the overnight move does not
+predict the rest of the day (correlation 0.006) and holds 29.4% of its variance. Drawn with
+`bars.sth.ohlc()`.
 **Tested:** for GBM, Heston, Cyclical, Merton and Bates (100 jumps a year), a cointegrated pair and one with a
 moving level,
 the overnight and open-to-close moves are uncorrelated and the overnight share is `overnight`; the
@@ -1286,6 +1304,16 @@ stress = sth.Regimes(
 prices = stress.transform(copula={'crash': clayton})   # independent legs, tied in the crash
 ```
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/static/regimes-dark.svg">
+  <img alt="The example's two legs over ten years of regime-switching prices, with volatile spells shaded light grey and crash spells dark grey; the legs move together and the price never gaps at a switch" src="docs/static/regimes-light.svg" width="100%">
+</picture>
+
+The example's market over ten years: the shaded spells are the volatile (light) and crash (dark)
+regimes, and the price never gaps at a switch. Drawn with
+`market.transform(copula={'calm': gauss, 'volatile': gauss, 'crash': clayton}).sth.paths(model=market)`,
+which shades the model's `regime`.
+
 Over 40,000 days of two GBM legs, Gaussian (ρ 0.7, Kendall's τ 0.494) when calm and Clayton (θ 3,
 τ 0.6) under stress, the calm days fit a Gaussian copula with ρ 0.699 and the stress days a Clayton
 with θ 2.96: when one leg is in its worst 5%, the other is too on 79% of stress days and 39% of
@@ -1304,6 +1332,32 @@ copula, and a regime's jumps keep the overnight share; the same seed repeats the
 regimes, each regime's model has its own seed, and other durations leave its path unchanged; and
 15 bad inputs raise, among them a level model, two deltas, a spell under one step, a duration law
 with an infinite mean, an unknown regime, one chain per path with a copula, and `LevyStable` with `ohlc`.
+
+## Charts
+
+`pip install "python-synthetica[plot]"` adds plotly charts. Every price table gets them as `.sth`, a
+pandas accessor like vectorbt's `.vbt` (pandas' own `.plot` is untouched):
+
+```python
+import synthetica as sth
+
+model = sth.Bates(756, 2, seed=2)
+prices = model.transform()
+prices.sth.paths()                    # one line per path
+prices.sth.paths(model=model)         # and what the model kept: variance, cycle and spread panels, jump dots, regime spells
+prices.sth.fan()                      # a band of the paths' 5-95% quantiles and their median (mean= adds one)
+prices.sth.ranks()                    # two paths' return ranks (their copula), joint worst and best days highlighted
+prices.sth.crashes()                  # the paths, with a dot on each day all of them are in their worst 5%
+prices.sth.tails()                    # P(|r| > x) on a log scale, against a normal
+model.transform(ohlc=0.3).sth.ohlc()  # OHLC bars
+```
+
+Each returns a plotly Figure: `.show()` it, save it with `.write_html(...)`, or serve it in Dash.
+Keyword arguments go to the figure's layout (`title=...`, `height=...`); `theme="dark"` uses the dark
+palette, and the plotly templates `synthetica` and `synthetica_dark` carry the same look for your
+own figures. `synthetica.plot` has the same functions, which also take a dict `{title: prices}` and
+draw one panel per entry, side by side: `sth.plot.paths({"ρ = −0.8": a, "ρ = 0.8": b})`. Every chart
+in this README is one such call (`docs/save_charts.py`). plotly loads only when a chart is drawn.
 
 ## Reproducibility
 
@@ -1353,6 +1407,7 @@ The dev dependencies (pytest, statsmodels, pyvinecopulib) come with `uv sync`.
 | `cointegrate` | Every spread is an exact AR(1) with φ = 2^(−1/h), driven by its own shock in the model's output (a pair with a hedge ratio, a break, a late start, a moving level, a basket with a fixed leg, two pairs with their own half-lives); with the default weights all 10 pairs of 5 legs are; the correction at t uses the spreads and the level up to t − 1; `cointegrate=np.inf` returns the model's output; `spreads` is reset on each call; bad inputs raise (booleans, prices of 0 or infinity, a non-finite level, an ambiguous 1-D shape, positional use); the level models refuse it. |
 | `ohlc` | The overnight move does not predict the open-to-close move and holds the `ohlc` share (GBM, Heston, Cyclical, Merton, Bates, a cointegrated pair, a moving level); Parkinson's range matches the session's variance; high and low hold open and close; with a matrix the legs' overnight moves correlate at ρ; LevyStable, `ohlc=1` and booleans are refused. |
 | `Regimes` | Each step is the active regime's own log return; the one-step transitions match `transition` within 5 SE and the time shares `shares`; a semi-Markov law gives its exact spells; the legs' Kendall's τ follows each step's regime's copula (0 for a regime left out); the bars' open surprise has each regime's variance and copula, and its jumps keep the overnight share; seeds repeat, each regime's model has its own; 15 bad inputs raise. |
+| Charts (`tests/test_plot.py`) | Each chart holds the data: one line per path with its colour and label, a model's variance, cycle and spread panels and its jump days, one shaded band per regime spell, the fan's quantiles, median and mean, the return ranks and their joint-tail corners, the joint crash days, the tail curve and its normal, the OHLC fields; dict panels side by side, a path keeping its colour and one legend entry across panels; prices from another transform than the model's last, or one regime chain per path, raise; a `mean` Series sits on its own dates; the tail curve keeps at most 2,000 points; plotly loads on the first chart, and a reload of synthetica is quiet. |
 | Noise (`tests/test_base.py`) | `matrix` keeps each path's mean and scale and sets the correlation; a matrix that is not positive definite is repaired; the white noise cache and its setters; dates pass through, and an integer `length` gives that many dates at any `freq`. |
 
 Tolerances are about 5 standard errors of the estimate (or 5 standard deviations over seeds), so a
@@ -1365,7 +1420,7 @@ Issues and pull requests are welcome. The project uses [uv](https://docs.astral.
 ```sh
 uv sync                                         # the library and its dev dependencies
 uv run pytest                                   # the test suite
-uv run --group docs python docs/save_charts.py  # regenerate the README charts
+uv run --group docs python docs/save_charts.py  # regenerate the README charts (kaleido needs Chrome)
 ```
 
 ## License

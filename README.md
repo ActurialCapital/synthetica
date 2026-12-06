@@ -27,10 +27,10 @@ it against its closed form.
 pip install python-synthetica
 ```
 
-PyPI still serves 0.1.4. For 0.2.0, install from the tag:
+PyPI still serves 0.1.4. For 0.3.0, install from the tag:
 
 ```sh
-uv add "python-synthetica @ git+https://github.com/ActurialCapital/synthetica@0.2.0"
+uv add "python-synthetica @ git+https://github.com/ActurialCapital/synthetica@0.3.0"
 ```
 
 Python 3.11 or later, with numpy ≥ 1.26.4, pandas ≥ 2.2.2 and scipy ≥ 1.13.1. Copulas take any

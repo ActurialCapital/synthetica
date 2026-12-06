@@ -52,8 +52,7 @@ def test_random_seed():
 
 
 def test_repr():
-    model = Model()
-    assert model.__class__.__name__ == 'GeometricBrownianMotion'
+    assert repr(Model()) == 'GeometricBrownianMotion'
 
 
 def test_datetime_index():
@@ -178,14 +177,15 @@ def test_create_corr_returns_non_positive_definite():
 
     matrix = np.array([[1, -2], [2, 1]])  # Not positive definite matrix
 
-    model = Model(length, num_paths, mean, delta, sigma, seed=seed)
+    model = Model(length, num_paths, mean, delta, sigma, seed=1)  # both calls draw the same noise
 
     with pytest.raises(np.linalg.LinAlgError):
         np.linalg.cholesky(matrix)
 
     # Calculate the nearest positive definite matrix
     positive_definite_matrix = nearest_positive_definite(matrix)
-    res = model.create_corr_returns(positive_definite_matrix)
+    res = model.create_corr_returns(matrix)  # repaired the same way
+    assert res.equals(model.create_corr_returns(positive_definite_matrix))
 
     assert isinstance(res, pd.DataFrame), \
         "Expected result to be a pandas DataFrame"
@@ -218,7 +218,7 @@ def test_white_noise():
         f"Expected mean close to {mean}, but got {actual_mean}"
 
     # Validate mean setter
-    new_mean = 1
+    new_mean = 2
     model.mean = new_mean
     actual_mean = model.white_noise.mean()
     assert np.isclose(actual_mean, new_mean, rtol=0.1), \

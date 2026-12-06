@@ -705,9 +705,12 @@ def test_cointegrate_prices_and_shapes():
     # can underflow to 0) rather than spreading NaN to the other legs; a 1-D
     # half-life is ambiguous when there are as many rows as spreads, while the
     # 2-D forms say which is meant
-    with pytest.raises(ValueError):
-        sth.LevyStable(3000, 2, alpha=0.6, sigma=1.5, seed=0).transform(cointegrate=20)
     legs = sth.GeometricBrownianMotion(2, 3, seed=1).transform()
+    for bad in (0.0, np.inf):
+        broken = legs.copy()
+        broken.iat[1, 0] = bad
+        with pytest.raises(ValueError, match="finite, positive"):
+            sth.cointegrate(broken, 20)
     with pytest.raises(ValueError):
         sth.cointegrate(legs, [5.0, 50.0], level=0.1)
     per_spread, _ = sth.cointegrate(legs, np.array([[5.0, 50.0]]), level=0.1)
@@ -1001,7 +1004,9 @@ def test_regimes_rejects(make, kw):
     (sth.Cyclical, {}, {0, 3}),
     (sth.Merton, {}, {0, 4}),
     (sth.GeometricBrownianMotion, dict(ohlc=OVERNIGHT), {0, 5}),
-    (sth.CyclicalMerton, dict(ohlc=OVERNIGHT), {0, 3, 4, 5, 8}),
+    # 100 jumps a year: a session jump in 40 steps is certain, not seed 1's luck
+    (lambda length, num_paths, seed: sth.CyclicalMerton(length, num_paths, seed=seed, **JUMPY),
+     dict(ohlc=OVERNIGHT), {0, 3, 4, 5, 8}),
     (sth.Bates, dict(copula=CLAYTON), {1, 4}),
     (lambda length, num_paths, seed: market(length=length, num_paths=num_paths, seed=seed), {}, {0, 1, 4, 6}),
 ], ids=["gbm", "gbm-copula", "heston", "levy", "narma", "seasonal", "cyclical", "merton", "gbm-ohlc",

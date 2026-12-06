@@ -6,6 +6,12 @@ import pandas as pd
 from .base import CHAIN, REGIME_SEEDS, PriceModel
 
 
+def _mean(d) -> float:
+    """A spell's mean in steps: a number, or a law's mean."""
+    with np.errstate(divide="ignore", invalid="ignore"):  # scipy divides by 0 for a one-point law, randint(5, 6)
+        return d.mean() if hasattr(d, 'rvs') else float(d)
+
+
 class Regimes(PriceModel):
     """
     Prices that switch between price models over time (Hamilton, 1989).
@@ -93,7 +99,7 @@ class Regimes(PriceModel):
         if durations is not None:
             if set(durations) != set(models):
                 raise ValueError("durations needs one entry per regime.")
-            if any(not 1 <= (d.mean() if hasattr(d, 'rvs') else d) < np.inf for d in durations.values()):
+            if any(not 1 <= _mean(d) < np.inf for d in durations.values()):
                 raise ValueError(
                     "A duration, or a law's mean, is a finite number of steps, at least 1 (a schedule fixes the regimes)."
                 )
@@ -117,8 +123,7 @@ class Regimes(PriceModel):
     # #### The chain #### #
 
     def _duration(self, name) -> float:
-        d = self.durations[name]
-        return d.mean() if hasattr(d, 'rvs') else float(d)
+        return _mean(self.durations[name])
 
     @property
     def shares(self) -> pd.Series | None:

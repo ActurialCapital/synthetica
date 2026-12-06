@@ -36,7 +36,7 @@ uv add "python-synthetica @ git+https://github.com/ActurialCapital/synthetica@0.
 
 Python 3.11 or later, with numpy ≥ 1.26.4, pandas ≥ 2.2.2 and scipy ≥ 1.13.1. Copulas take any
 copula object; [pyvinecopulib](https://github.com/vinecopulib/pyvinecopulib)'s work as they are
-(`pip install pyvinecopulib`). Charts need plotly: `pip install "python-synthetica[plot]"`.
+(`pip install pyvinecopulib`). Charts need plotly: `pip install plotly`, or the tag's `[plot]` extra.
 
 ## Quick start
 
@@ -45,7 +45,7 @@ import synthetica as sth
 
 model = sth.GeometricBrownianMotion(length=252, num_paths=5, seed=42)
 prices = model.transform()
-prices.sth.paths(labels=True)  # the chart below (pip install "python-synthetica[plot]")
+prices.sth.paths(labels=True)  # the chart below (needs plotly)
 ```
 
 `transform()` returns a pandas DataFrame with one row per step and one column per path
@@ -305,7 +305,7 @@ faster than μ, because its drift carries $-\lambda\bar{k} \approx$ +23% a year 
 with `merton.sth.paths(model=model)`, which marks the model's `jumps`.
 **Tested:** `test_merton_moments` checks, with λ = 25 jumps a year, that $E[S_T] = S_0e^{\mu T}$ and
 that the per-step variance is $\sigma^2\Delta + \lambda\Delta(\mu_J^2 + v_J)$, and `test_merton`
-checks that the log returns have moves beyond 3 standard deviations.
+checks that the log returns have fat tails: excess kurtosis above 10, where GBM's is 0.1.
 
 <a name="levy"></a>
 
@@ -768,7 +768,7 @@ What the code does each step (Euler with full truncation, Lord et al. 2010, Δ =
 The internal state r̃ can dip below zero; the drift and the square root use its positive part,
 and the output is the positive part, so a rate is never negative. The Feller condition
 2κμ ≥ σ² keeps the exact process away from zero; when it fails the rate touches zero, which the
-scheme handles by leaving an atom at zero that the exact process does not have (about 14% of the
+scheme handles by leaving an atom at zero that the exact process does not have (about 2% of the
 values at one year with the chart's parameters, fewer with smaller steps): code that takes log(r)
 or divides by r must allow for zeros. The defaults satisfy it (2κμ = 6 against σ² ≈ 0.016). The state starts at
 r̃₀ = `start_value`, and the output starts one step later.
@@ -939,6 +939,8 @@ Both panels have Kendall's τ = 0.6 and the same leg 1, and leg 2 comes from the
 put through each dependence, so the only difference is the dependence. On average the legs move
 together just as much; on their worst days they part with the matrix and fall together with
 Clayton: 19 days in two years when both are in their worst 5%, against 13. Drawn with `sth.plot.crashes({...})`.
+The chart fixes leg 1 and the draw by hand (`docs/save_charts.py`); with a model, each
+dependence is one keyword, and each call draws its own legs:
 
 ```python
 import numpy as np
@@ -957,7 +959,7 @@ crash = model.transform(copula=clayton)
 To copy the dependence of a real pair, fit a copula to its returns and pass it as it is:
 
 ```python
-fitted = pv.Bicop.from_data(pv.to_pseudo_obs(returns))  # returns: real daily returns, T x 2
+fitted = pv.Bicop.from_data(pv.to_pseudo_obs(np.asarray(returns)))  # returns: real daily returns, T x 2
 synthetic = sth.GeometricBrownianMotion(len(returns), 2, seed=1).transform(copula=fitted)
 ```
 
@@ -1017,7 +1019,7 @@ class Statsmodels:
         self.copula = copula
 
     def sample(self, n, seeds):
-        return self.copula.rvs(n, random_state=np.random.default_rng(seeds))
+        return self.copula.rvs(n, rng=np.random.default_rng(seeds))
 
 
 class Empirical:
@@ -1187,7 +1189,7 @@ move must be 0):
 | Heston, with a constant variance (wrong) | +0.051 | 0.28 |
 | Cyclical, with the cycle's own shock | +0.005 | 0.30 |
 | Cyclical, without it (wrong) | +0.236 | 0.21 |
-| Merton, with each jump at its own random time | +0.000 | 0.30 |
+| Merton, with its session jumps at a uniform time | +0.000 | 0.30 |
 | Merton, with the jumps ignored (wrong) | +0.475 | 0.16 |
 
 So each model gives the bridge what it knows:
@@ -1228,10 +1230,11 @@ day's variance overnight; on 17 February (session 34) a jump landed overnight an
 7% below its previous close. Over 100,000 bars with these settings, the overnight move does not
 predict the rest of the day (correlation 0.006) and holds 29.4% of its variance. Drawn with
 `bars.sth.ohlc()`.
-**Tested:** for GBM, Heston, Cyclical, Merton and Bates (100 jumps a year), a cointegrated pair and one with a
-moving level,
+**Tested:** for GBM, Heston, Cyclical, CyclicalHeston, Merton, CyclicalMerton and Bates (100 jumps a year),
+`Regimes`, a cointegrated pair and one with a moving level,
 the overnight and open-to-close moves are uncorrelated and the overnight share is `overnight`; the
-squared log range matches Parkinson's $4\ln 2$ times the session's variance (GBM, Heston); the high
+squared log range matches Parkinson's $4\ln 2$ times the session's variance (GBM, Heston); a session jump's dip below min(open, close) and the range
+match the exact law, a bridge on each side of a uniform jump time; the high
 and low hold the open and close, and the closes are the model's; with a matrix, the legs' overnight
 moves correlate at its ρ; with a random-walk `level` the open still does not predict the rest of the
 day; and LevyStable, `ohlc=1` and `ohlc=True` raise.
@@ -1334,11 +1337,11 @@ and 0 for a regime left out of the dict; the open's surprise has each step's reg
 copula, and a regime's jumps keep the overnight share; the same seed repeats the prices and the
 regimes, each regime's model has its own seed, and other durations leave its path unchanged; and
 15 bad inputs raise, among them a level model, two deltas, a spell under one step, a duration law
-with an infinite mean, an unknown regime, one chain per path with a copula, and `LevyStable` with `ohlc`.
+with an infinite mean, an unknown regime, one chain per path with a matrix or copula, and `LevyStable` with `ohlc`.
 
 ## Charts
 
-`pip install "python-synthetica[plot]"` adds plotly charts. Every price table gets them as `.sth`, a
+With plotly installed (`pip install plotly`), synthetica draws charts. Every price table gets them as `.sth`, a
 pandas accessor like vectorbt's `.vbt` (pandas' own `.plot` is untouched):
 
 ```python
@@ -1372,7 +1375,7 @@ in this README is one such call (`docs/save_charts.py`). plotly loads only when 
   and synthetica does not change your own `np.random` draws.
 - `seed=None` draws fresh numbers, so each new model differs. One model caches its white noise in
   `model.white_noise`, so calling `transform()` on it again repeats that noise, while its stream 1
-  to 7 draws (copula draws, cycles, jumps, bars, regimes, ...) are new on each call. Setting `seed`, `mean`, `delta` or
+  to 8 draws (copula draws, cycles, jumps, bars, regimes, ...) are new on each call. Setting `seed`, `mean`, `delta` or
   `sigma` on the model clears the cache.
 - The dates are not seeded: an integer `length` gives that many dates at `freq` (daily by default),
   ending today. Pass a `pd.DatetimeIndex` as `length` to fix them as well.

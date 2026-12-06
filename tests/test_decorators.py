@@ -1,3 +1,5 @@
+from functools import cached_property
+
 from synthetica.decorators import callback
 
 
@@ -17,7 +19,7 @@ class Model:
         if value != self._param:
             self._param = value
     
-    @property
+    @cached_property
     def func(self):
         return self.param + 1
         

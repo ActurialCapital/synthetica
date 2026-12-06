@@ -62,6 +62,7 @@ __all__ = [
     "CAR",
     "OrnsteinUhlenbeck",
     "AR",
+    "AutoRegressive",
     "NARMA",
     "Seasonal",
     "Cyclical",
@@ -71,5 +72,6 @@ __all__ = [
     "SeasonalMerton",
     "CyclicalMerton",
     "Regimes",
-    "cointegrate"
+    "cointegrate",
+    "nearest_positive_definite",
 ]

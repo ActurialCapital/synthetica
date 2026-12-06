@@ -1,4 +1,4 @@
-<p align="center"><img src="https://github.com/ActurialCapital/synthetica/blob/main/docs/static/logo.png" alt="synthetica" width="90%"></p>
+<p align="center"><img src="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/logo.png" alt="synthetica" width="90%"></p>
 
 | Overview | |
 |---|---|
@@ -28,15 +28,9 @@ it against its closed form.
 pip install python-synthetica
 ```
 
-PyPI still serves 0.1.4. For 0.4.0, install from the tag:
-
-```sh
-uv add "python-synthetica @ git+https://github.com/ActurialCapital/synthetica@0.4.0"
-```
-
 Python 3.11 or later, with numpy ≥ 1.26.4, pandas ≥ 2.2.2 and scipy ≥ 1.13.1. Copulas take any
 copula object; [pyvinecopulib](https://github.com/vinecopulib/pyvinecopulib)'s work as they are
-(`pip install pyvinecopulib`). Charts need plotly: `pip install plotly`, or the tag's `[plot]` extra.
+(`pip install pyvinecopulib`). Charts need plotly: `pip install "python-synthetica[plot]"`.
 
 ## Quick start
 
@@ -45,7 +39,7 @@ import synthetica as sth
 
 model = sth.GeometricBrownianMotion(length=252, num_paths=5, seed=42)
 prices = model.transform()
-prices.sth.paths(labels=True)  # the chart below (needs plotly)
+prices.sth.paths(labels=True)  # the chart below (pip install "python-synthetica[plot]")
 ```
 
 `transform()` returns a pandas DataFrame with one row per step and one column per path
@@ -54,8 +48,8 @@ Pass a `pd.DatetimeIndex` as `length` to choose the dates yourself. Every model 
 way: build it with its parameters and a `seed`, then call `transform()`.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/static/quickstart-dark.svg">
-  <img alt="Five GBM price paths over one year from 100, three in colour and two in grey; path_2 ends near 118, path_5 near 97" src="docs/static/quickstart-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/quickstart-dark.svg">
+  <img alt="Five GBM price paths over one year from 100, three in colour and two in grey; path_2 ends near 118, path_5 near 97" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/quickstart-light.svg" width="100%">
 </picture>
 
 Five paths at the defaults (drift μ = 5.8% and volatility σ = 12.5% a year), each starting from 100.
@@ -166,8 +160,8 @@ prices.sth.fan(mean=100 * np.exp(0.08 * t))  # the chart below: the exact mean S
 ```
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/static/gbm-dark.svg">
-  <img alt="Fan of 400 GBM price paths over one year: a 5 to 95 percent band, the median, six thin sample paths and the exact mean rising at mu" src="docs/static/gbm-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/gbm-dark.svg">
+  <img alt="Fan of 400 GBM price paths over one year: a 5 to 95 percent band, the median, six thin sample paths and the exact mean rising at mu" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/gbm-light.svg" width="100%">
 </picture>
 
 The band holds the middle 90% of 400 paths; the median grows at μ − σ²/2 and stays below the mean,
@@ -236,8 +230,8 @@ variance = h.variance  # the variance behind each step's return, 0 where it hit 
 ```
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/static/heston-dark.svg">
-  <img alt="Two stacked panels over two years: five Heston price paths, and below their variance, which swings from zero to five times its long-run level" src="docs/static/heston-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/heston-dark.svg">
+  <img alt="Two stacked panels over two years: five Heston price paths, and below their variance, which swings from zero to five times its long-run level" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/heston-light.svg" width="100%">
 </picture>
 
 The variance reverts to θ = 0.04 but swings from zero to five times θ, and each path's sits at zero
@@ -296,8 +290,8 @@ gbm = sth.GeometricBrownianMotion(**kw).transform()  # same seed: the same diffu
 ```
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/static/merton-dark.svg">
-  <img alt="One Merton price path over three years with its twelve jumps marked as dots: the price drops at most of them and climbs between them" src="docs/static/merton-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/merton-dark.svg">
+  <img alt="One Merton price path over three years with its twelve jumps marked as dots: the price drops at most of them and climbs between them" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/merton-light.svg" width="100%">
 </picture>
 
 The dots are the path's twelve jumps, as many as it expects in three years; between them it climbs
@@ -355,8 +349,8 @@ returns = np.log(prices).diff()
 ```
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/static/levy-dark.svg">
-  <img alt="Share of 20,000 Lévy stable daily log returns larger than x, on a log scale, against a normal with the same median and interquartile range: the Lévy curve declines slowly as a power law while the normal curve falls off a cliff before x reaches 3%" src="docs/static/levy-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/levy-dark.svg">
+  <img alt="Share of 20,000 Lévy stable daily log returns larger than x, on a log scale, against a normal with the same median and interquartile range: the Lévy curve declines slowly as a power law while the normal curve falls off a cliff before x reaches 3%" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/levy-light.svg" width="100%">
 </picture>
 
 The share of days with a move larger than x falls like a power law for Lévy returns and drops off
@@ -408,8 +402,8 @@ prices = model.transform()
 ```
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/static/seasonal-dark.svg">
-  <img alt="A band of 400 seasonal GBM price paths over three years, with the exact mean and the median rising and falling every year" src="docs/static/seasonal-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/seasonal-dark.svg">
+  <img alt="A band of 400 seasonal GBM price paths over three years, with the exact mean and the median rising and falling every year" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/seasonal-light.svg" width="100%">
 </picture>
 
 The exact mean (orange) peaks at the same time every year, around a GBM trend of 5% a year; the band
@@ -465,8 +459,8 @@ cycle = model.cycle  # the cycle behind each row, in log price
 ```
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/static/cyclical-dark.svg">
-  <img alt="Two stacked panels over twelve years: three cyclical GBM price paths, and below their cycles, each lasting about four years with its own timing and size" src="docs/static/cyclical-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/cyclical-dark.svg">
+  <img alt="Two stacked panels over twelve years: three cyclical GBM price paths, and below their cycles, each lasting about four years with its own timing and size" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/cyclical-light.svg" width="100%">
 </picture>
 
 Three paths over 12 years: their cycles last about four years, each with its own timing and size,
@@ -522,8 +516,8 @@ heston = sth.Heston(**kw).transform()  # same seed: the same paths without the j
 ```
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/static/bates-dark.svg">
-  <img alt="Two stacked panels over three years: two Bates price paths with their jumps marked as dots, ten each, and below their variance, which swings from zero to five times its long-run level" src="docs/static/bates-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/bates-dark.svg">
+  <img alt="Two stacked panels over three years: two Bates price paths with their jumps marked as dots, ten each, and below their variance, which swings from zero to five times its long-run level" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/bates-light.svg" width="100%">
 </picture>
 
 The dots are each path's ten jumps, as many as λ = 4 a year gives in three years; the variance below
@@ -567,8 +561,8 @@ variance = model.variance
 ```
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/static/seasonal-heston-dark.svg">
-  <img alt="A band of 400 seasonal Heston price paths over three years with the exact mean peaking every year" src="docs/static/seasonal-heston-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/seasonal-heston-dark.svg">
+  <img alt="A band of 400 seasonal Heston price paths over three years with the exact mean peaking every year" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/seasonal-heston-light.svg" width="100%">
 </picture>
 
 The exact mean (orange) peaks every year around Heston's trend $S_0e^{rt}$, and the band holds the
@@ -612,8 +606,8 @@ cycle, variance = model.cycle, model.variance
 ```
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/static/cyclical-heston-dark.svg">
-  <img alt="Three stacked panels over twelve years: three cyclical Heston price paths, each path's own variance in bursts, and their cycles of about four years" src="docs/static/cyclical-heston-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/cyclical-heston-dark.svg">
+  <img alt="Three stacked panels over twelve years: three cyclical Heston price paths, each path's own variance in bursts, and their cycles of about four years" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/cyclical-heston-light.svg" width="100%">
 </picture>
 
 Three paths over 12 years: each has its own variance (middle), in bursts up to 0.2–0.28, and its own
@@ -648,8 +642,8 @@ prices = model.transform()
 ```
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/static/seasonal-merton-dark.svg">
-  <img alt="Two seasonal Merton price paths over three years that peak every year and drop at their jumps, marked as dots" src="docs/static/seasonal-merton-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/seasonal-merton-dark.svg">
+  <img alt="Two seasonal Merton price paths over three years that peak every year and drop at their jumps, marked as dots" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/seasonal-merton-light.svg" width="100%">
 </picture>
 
 Both paths rise and fall with the season every year and drop at their jumps (15 and 12 in three
@@ -685,8 +679,8 @@ prices, cycle = model.transform(), model.cycle
 ```
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/static/cyclical-merton-dark.svg">
-  <img alt="Two stacked panels over twelve years: three cyclical Merton price paths with their jumps marked as dots, about one a year each, and below their cycles of about four years" src="docs/static/cyclical-merton-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/cyclical-merton-dark.svg">
+  <img alt="Two stacked panels over twelve years: three cyclical Merton price paths with their jumps marked as dots, about one a year each, and below their cycles of about four years" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/cyclical-merton-light.svg" width="100%">
 </picture>
 
 Each path has its own cycle (below) and about one jump a year (11, 11 and 10 in 12 years, dots),
@@ -737,8 +731,8 @@ expected = 0.5 + (1.0 - 0.5) * np.exp(-kappa * np.arange(1, 121) / 252)  # mu + 
 ```
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/static/ou-dark.svg">
-  <img alt="A band of 300 mean-reverting paths over 120 trading days, all starting at 1.0 and closing on mu = 0.5 along the expected path" src="docs/static/ou-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/ou-dark.svg">
+  <img alt="A band of 300 mean-reverting paths over 120 trading days, all starting at 1.0 and closing on mu = 0.5 along the expected path" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/ou-light.svg" width="100%">
 </picture>
 
 300 paths start at 1.0; their mean follows the expected path μ + (x₀ − μ)e^(−κt), closing half the
@@ -790,8 +784,8 @@ rates = sth.CIR(5 * 252, 500, start_value=0.05, mu=0.03, kappa=0.8, sigma=0.3, s
 ```
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/static/cir-dark.svg">
-  <img alt="A band of 500 CIR rate paths over 5 years with the Feller condition violated: the lower edge of the 5 to 95 percent band sits at zero, and the exact mean decays from 5% to 3% above the median" src="docs/static/cir-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/cir-dark.svg">
+  <img alt="A band of 500 CIR rate paths over 5 years with the Feller condition violated: the lower edge of the 5 to 95 percent band sits at zero, and the exact mean decays from 5% to 3% above the median" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/cir-light.svg" width="100%">
 </picture>
 
 Over 500 paths the mean decays from 5% to 3% as μ + (r₀ − μ)e^(−κt), and the band's lower edge sits
@@ -833,8 +827,8 @@ acf = [x.autocorr(k) for k in range(1, 16)]  # sample ACF, lags 1-15
 ```
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/static/ar-dark.svg">
-  <img alt="300 steps of an AR(2) signal with ar = [1.2, -0.7], swinging up and down in irregular cycles of about eight steps" src="docs/static/ar-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/ar-dark.svg">
+  <img alt="300 steps of an AR(2) signal with ar = [1.2, -0.7], swinging up and down in irregular cycles of about eight steps" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/ar-light.svg" width="100%">
 </picture>
 
 This AR(2) has complex roots, so the signal swings in irregular cycles of about 8 steps: its
@@ -890,8 +884,8 @@ y_tanh = sth.NARMA(300, stabilize='tanh', seed=7).transform()  # bounded in (-1,
 ```
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/static/narma-dark.svg">
-  <img alt="300 steps of a NARMA-10 output that hovers around 0.4 and climbs to about 0.95 near step 55" src="docs/static/narma-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/narma-dark.svg">
+  <img alt="300 steps of a NARMA-10 output that hovers around 0.4 and climbs to about 0.95 near step 55" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/narma-light.svg" width="100%">
 </picture>
 
 The output hovers near 0.4; a run of large inputs around steps 35–55 lifts it to about 0.95 before it
@@ -911,8 +905,8 @@ settles back. Drawn with `y.sth.paths()`.
   (upper tail). Use it when joint extremes matter, for example to stress a pair or a basket.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/static/matrix-paths-dark.svg">
-  <img alt="Three side-by-side panels of two GBM price paths over two years with the same first leg: at correlation -0.8 the second leg mirrors the first, at 0 it ignores it, at +0.8 it follows it" src="docs/static/matrix-paths-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/matrix-paths-dark.svg">
+  <img alt="Three side-by-side panels of two GBM price paths over two years with the same first leg: at correlation -0.8 the second leg mirrors the first, at 0 it ignores it, at +0.8 it follows it" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/matrix-paths-light.svg" width="100%">
 </picture>
 
 With one seed, leg 1 is the same in every panel, and leg 2 is ρ times leg 1's shock plus
@@ -931,8 +925,8 @@ A matrix only sets how much the legs move together on average. A copula also set
 on extreme days:
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/static/copula-paths-dark.svg">
-  <img alt="Two side-by-side panels of two GBM price paths over two years with the same Kendall tau of 0.6 and the same first leg: with a Gaussian copula the legs crash together on 13 days, with a Clayton copula on 19" src="docs/static/copula-paths-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/copula-paths-dark.svg">
+  <img alt="Two side-by-side panels of two GBM price paths over two years with the same Kendall tau of 0.6 and the same first leg: with a Gaussian copula the legs crash together on 13 days, with a Clayton copula on 19" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/copula-paths-light.svg" width="100%">
 </picture>
 
 Both panels have Kendall's τ = 0.6 and the same leg 1, and leg 2 comes from the same random draw
@@ -966,8 +960,8 @@ synthetic = sth.GeometricBrownianMotion(len(returns), 2, seed=1).transform(copul
 The rank view shows the same thing on 2,000 days: each dot is one day's pair of return ranks.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/static/dependence-dark.svg">
-  <img alt="Two scatter plots of the return ranks of two paths with the same Kendall tau of 0.6: with a Gaussian matrix the worst days are shared 45 times in 99, with a Clayton copula 84 times" src="docs/static/dependence-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/dependence-dark.svg">
+  <img alt="Two scatter plots of the return ranks of two paths with the same Kendall tau of 0.6: with a Gaussian matrix the worst days are shared 45 times in 99, with a Clayton copula 84 times" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/dependence-light.svg" width="100%">
 </picture>
 
 Of path 1's 99 worst days (its worst 5%), 45 are also among path 2's worst with the matrix, and 84
@@ -979,8 +973,8 @@ legs 2 and 3, and legs 1 and 3 are independent given leg 2 (`pv.Bicop()` is the 
 copula).
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/static/vine-paths-dark.svg">
-  <img alt="Three scatter plots of the return ranks of a three-leg vine: legs 1 and 2 share their worst days, legs 2 and 3 their best days, and legs 1 and 3 neither much" src="docs/static/vine-paths-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/vine-paths-dark.svg">
+  <img alt="Three scatter plots of the return ranks of a three-leg vine: legs 1 and 2 share their worst days, legs 2 and 3 their best days, and legs 1 and 3 neither much" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/vine-paths-light.svg" width="100%">
 </picture>
 
 Over 2,000 days, legs 1 and 2 (Clayton) share their crashes: 77 of their 99 worst days in common,
@@ -1113,8 +1107,8 @@ The same maths works on any price table, such as real prices: `prices, spreads =
 sth.cointegrate(legs, halflife=20)`, with `weights`, `level` and `fixed` as above.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/static/cointegrated-dark.svg">
-  <img alt="Two stacked panels over two years: two GBM legs made cointegrated with a 20-day half-life, which move together, and below their log spread, which stays within 0.23 of zero" src="docs/static/cointegrated-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/cointegrated-dark.svg">
+  <img alt="Two stacked panels over two years: two GBM legs made cointegrated with a 20-day half-life, which move together, and below their log spread, which stays within 0.23 of zero" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/cointegrated-light.svg" width="100%">
 </picture>
 
 With a 20-day half-life the spread stays within 0.23 of its level, with a standard deviation of 0.085
@@ -1144,8 +1138,8 @@ partial = sth.GeometricBrownianMotion(756, 2, seed=4).transform(cointegrate=20, 
 ```
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/static/cointegrated-legs-dark.svg">
-  <img alt="Two side-by-side panels over three years on the same scale: five GBM legs that wander apart from 56 to 144, and the same legs made cointegrated with a 20-day half-life, which stay together between about 80 and 125" src="docs/static/cointegrated-legs-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/cointegrated-legs-dark.svg">
+  <img alt="Two side-by-side panels over three years on the same scale: five GBM legs that wander apart from 56 to 144, and the same legs made cointegrated with a 20-day half-life, which stay together between about 80 and 125" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/cointegrated-legs-light.svg" width="100%">
 </picture>
 
 The same five legs without and with the edge: on their own they end anywhere from 56 to 144, with
@@ -1221,8 +1215,8 @@ leg1 = bars.xs("path_1", axis=1, level=1)          # one leg's Open, High, Low, 
 ```
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/static/ohlc-dark.svg">
-  <img alt="63 days of daily OHLC bars for the two legs of a cointegrated Bates pair, each bar a vertical line from low to high with the open ticked on the left and the close on the right; on 17 February leg 1 opens about 7% below its previous close, a jump that landed overnight" src="docs/static/ohlc-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/ohlc-dark.svg">
+  <img alt="63 days of daily OHLC bars for the two legs of a cointegrated Bates pair, each bar a vertical line from low to high with the open ticked on the left and the close on the right; on 17 February leg 1 opens about 7% below its previous close, a jump that landed overnight" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/ohlc-light.svg" width="100%">
 </picture>
 
 Three months of a cointegrated Bates pair. Most opens sit near the previous close, with 30% of the
@@ -1311,8 +1305,8 @@ prices = stress.transform(copula={'crash': clayton})   # independent legs, tied 
 ```
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/static/regimes-dark.svg">
-  <img alt="The example's two legs over ten years of regime-switching prices, with volatile spells shaded light grey and crash spells dark grey; the legs move together and the price never gaps at a switch" src="docs/static/regimes-light.svg" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/regimes-dark.svg">
+  <img alt="The example's two legs over ten years of regime-switching prices, with volatile spells shaded light grey and crash spells dark grey; the legs move together and the price never gaps at a switch" src="https://raw.githubusercontent.com/ActurialCapital/synthetica/0.4.0/docs/static/regimes-light.svg" width="100%">
 </picture>
 
 The example's market over ten years: the shaded spells are the volatile (light) and crash (dark)
@@ -1341,7 +1335,7 @@ with an infinite mean, an unknown regime, one chain per path with a matrix or co
 
 ## Charts
 
-With plotly installed (`pip install plotly`), synthetica draws charts. Every price table gets them as `.sth`, a
+`pip install "python-synthetica[plot]"` adds plotly charts. Every price table gets them as `.sth`, a
 pandas accessor like vectorbt's `.vbt` (pandas' own `.plot` is untouched):
 
 ```python
@@ -1431,4 +1425,4 @@ uv run --group docs python docs/save_charts.py  # regenerate the README charts (
 
 ## License
 
-BSD 3-Clause. See [`LICENSE`](LICENSE).
+BSD 3-Clause. See [`LICENSE`](https://github.com/ActurialCapital/synthetica/blob/0.4.0/LICENSE).
